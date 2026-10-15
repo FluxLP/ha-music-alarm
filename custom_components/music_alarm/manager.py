@@ -98,13 +98,7 @@ class AlarmManager:
         self.alarms[alarm_id].update(data)
         await self.async_save()
         if renamed:
-            from homeassistant.helpers import device_registry as dr
-
-            from .const import DOMAIN
-
-            dev_reg = dr.async_get(self.hass)
-            if device := dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)}):
-                dev_reg.async_update_device(device.id, name=f"Wecker {data['name']}")
+            self.sync_registry(alarm_id)
         if reschedule:
             await self.async_reschedule(alarm_id)
 
@@ -129,6 +123,53 @@ class AlarmManager:
         if device := dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)}):
             dev_reg.async_remove_device(device.id)
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    # ------------------------------------------------------------- naming
+
+    def device_name(self, alarm: dict[str, Any]) -> str:
+        """'Wecker Arbeit' – without doubling it for names like 'Wecker Schlafzimmer'."""
+        prefix = "Wecker" if (self.hass.config.language or "").startswith("de") else "Alarm"
+        name = alarm.get("name") or prefix
+        lowered = name.lower()
+        return name if ("wecker" in lowered or "alarm" in lowered) else f"{prefix} {name}"
+
+    @callback
+    def sync_registry(self, alarm_id: str) -> None:
+        """Keep device name and entity ids in line with the alarm's name.
+
+        Entity ids are only renamed while they still look generated
+        ('<device>_<entity name>'); ids or names the user changed are kept.
+        """
+        import re
+
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+        from homeassistant.util import slugify
+
+        from .const import DOMAIN
+
+        alarm = self.alarms.get(alarm_id)
+        dev_reg, ent_reg = dr.async_get(self.hass), er.async_get(self.hass)
+        device = dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)})
+        if not alarm or not device:
+            return
+        new_name = self.device_name(alarm)
+        if device.name != new_name:
+            dev_reg.async_update_device(device.id, name=new_name)
+        base = device.name_by_user or new_name
+        for entry in er.async_entries_for_device(ent_reg, device.id, include_disabled_entities=True):
+            if entry.platform != DOMAIN or not entry.original_name:
+                continue
+            suffix = slugify(entry.original_name)
+            object_id = entry.entity_id.split(".", 1)[1]
+            if not re.search(rf"(^|_){re.escape(suffix)}(_\d+)?$", object_id):
+                continue  # renamed by the user
+            wanted = f"{entry.domain}.{slugify(f'{base} {entry.original_name}')}"
+            if wanted == entry.entity_id:
+                continue
+            if ent_reg.async_get(wanted) or self.hass.states.get(wanted):
+                wanted = ent_reg.async_generate_entity_id(entry.domain, slugify(f"{base} {entry.original_name}"))
+            ent_reg.async_update_entity(entry.entity_id, new_entity_id=wanted)
+            _LOGGER.info("Renamed %s to %s", entry.entity_id, wanted)
 
     def snapshot(self) -> list[dict[str, Any]]:
         """Alarms plus their runtime state, for the panel."""

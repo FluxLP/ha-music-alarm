@@ -23,7 +23,7 @@ class AlarmEntity(Entity):
             self._attr_unique_id = f"{alarm_id}_{key}"
             self._attr_device_info = DeviceInfo(
                 identifiers={(DOMAIN, alarm_id)},
-                name=f"Wecker {manager.alarms[alarm_id]['name']}",
+                name=manager.device_name(manager.alarms[alarm_id]),
                 manufacturer="Music Alarm",
                 model="Alarm",
             )

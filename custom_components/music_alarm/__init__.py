@@ -116,6 +116,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -
     entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    # bring device names and entity ids of existing alarms in line with their names
+    for alarm_id in list(manager.alarms):
+        manager.sync_registry(alarm_id)
     _register_panel(hass)
     return True
 

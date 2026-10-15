@@ -14,6 +14,8 @@ with calendar rules, snooze, fade-in and buttons for automations and Siri.
 - **Calendar rules** per alarm: *don't ring on days with a matching event* or
   *only ring on days with a matching event* – e.g. "skip whenever my calendar
   says `Day off`". The next ring time shown already takes this into account.
+- Renaming an alarm renames its device and entity ids too
+  (`switch.alarm_work_enabled` → `switch.alarm_early_shift_enabled`)
 - Entities per alarm: on/off switch, time (editable on dashboards), next ring
   (with the reason when days are skipped), ringing, and buttons
   **Stop / Snooze / Skip next / Test**
