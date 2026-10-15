@@ -7,6 +7,10 @@ STORAGE_VERSION = 1
 PLATFORMS = ["switch", "time", "sensor", "binary_sensor", "button"]
 
 SOUND_URL = "/api/music_alarm/sound"
+PANEL_URL_PATH = "music-alarm"
+PANEL_STATIC_URL = "/music_alarm_static"
+PANEL_COMPONENT = "music-alarm-panel"
+VERSION = "0.2.0"
 AUDIO_EXT = (".ogg", ".mp3", ".flac", ".m4a", ".wav", ".aac", ".opus")
 
 # global options
@@ -28,6 +32,7 @@ DEFAULT_ALARM = {
     "enabled": True,
     "sound": "builtin:Oxygen.ogg",
     "media": "",
+    "media_label": "",
     "players": [],
     "volume": 30,
     "fade_in": 60,

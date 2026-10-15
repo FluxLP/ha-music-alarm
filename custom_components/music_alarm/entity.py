@@ -26,7 +26,6 @@ class AlarmEntity(Entity):
                 name=f"Wecker {manager.alarms[alarm_id]['name']}",
                 manufacturer="Music Alarm",
                 model="Alarm",
-                via_device=(DOMAIN, "hub"),
             )
         else:
             self._attr_unique_id = f"hub_{key}"

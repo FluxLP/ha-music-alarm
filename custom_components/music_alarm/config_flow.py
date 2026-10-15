@@ -45,8 +45,7 @@ class MusicAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
         return MusicAlarmOptionsFlow()
 
 
-def _alarm_schema(manager, alarm: dict[str, Any]) -> vol.Schema:
-    sounds = manager.list_sounds()
+def _alarm_schema(sounds: dict[str, str], alarm: dict[str, Any]) -> vol.Schema:
     sound_options = [sel.SelectOptionDict(value=k, label=v) for k, v in sounds.items()]
     if alarm["sound"] not in sounds:
         sound_options.insert(0, sel.SelectOptionDict(value=alarm["sound"], label=alarm["sound"]))
@@ -123,7 +122,7 @@ class MusicAlarmOptionsFlow(OptionsFlow):
                 await self._manager.async_add(data)
                 return self._done()
         alarm = {**DEFAULT_ALARM, **(user_input or {})}
-        return self.async_show_form(step_id="add_alarm", data_schema=_alarm_schema(self._manager, alarm), errors=errors)
+        return self.async_show_form(step_id="add_alarm", data_schema=_alarm_schema(await self._manager.async_list_sounds(), alarm), errors=errors)
 
     # ---- edit
     def _alarm_choice(self) -> vol.Schema:
@@ -147,7 +146,7 @@ class MusicAlarmOptionsFlow(OptionsFlow):
                 await self._manager.async_update(self._alarm_id, data)
                 return self._done()
         return self.async_show_form(
-            step_id="edit_details", data_schema=_alarm_schema(self._manager, {**alarm, **(user_input or {})}),
+            step_id="edit_details", data_schema=_alarm_schema(await self._manager.async_list_sounds(), {**alarm, **(user_input or {})}),
             errors=errors, description_placeholders={"name": alarm["name"]},
         )
 

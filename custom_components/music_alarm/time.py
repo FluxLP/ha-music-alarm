@@ -9,6 +9,7 @@ from .entity import AlarmEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     m = entry.runtime_data
+    m.adders["time"] = (async_add_entities, lambda a: [AlarmTime(m, a, "alarm_time")])
     async_add_entities([AlarmTime(m, a, "alarm_time") for a in m.alarms])
 
 

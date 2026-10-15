@@ -28,8 +28,11 @@ HACS → ⋮ → Custom repositories → `https://github.com/FluxLP/ha-music-ala
 (type *Integration*) → install → restart Home Assistant →
 Settings → Devices & services → Add integration → **Music Alarm**.
 
-Alarms are managed under Music Alarm → **Configure**: *Add alarm*, *Edit alarm*,
-*Remove alarm*, *Settings*.
+Alarms are managed in the **Alarms** page in the sidebar: an overview of all
+alarms (next ring, skipped days, ringing/snoozed) and a dialog to add or edit
+them – tones play as a preview on the device you are using, and music can be
+picked by searching Music Assistant. (Music Alarm → *Configure* offers the same
+as a fallback, plus folder settings.)
 
 ## Own alarm sounds
 
@@ -66,7 +69,7 @@ then stops it. The same works for snooze.
 ## Calendar example
 
 Alarm "Work", Monday–Friday 06:30, calendar rule *Don't ring on days with a
-matching event*, calendar `calendar.personal`, keywords `Day off, Vacation`.
+matching event*, calendar `calendar.personal`, keywords `Vacation, Day off, Holiday`.
 On days with an all-day event "Day off" the alarm stays silent; the sensor
 *Next ring* shows the next real day and why the others are skipped.
 

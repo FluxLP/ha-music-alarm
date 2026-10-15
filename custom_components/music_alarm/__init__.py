@@ -14,7 +14,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, PLATFORMS, SOUND_URL
+from pathlib import Path
+
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
+
+from . import websocket
+from .const import DOMAIN, PANEL_COMPONENT, PANEL_STATIC_URL, PANEL_URL_PATH, PLATFORMS, SOUND_URL, VERSION
 from .manager import AlarmManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,6 +76,10 @@ def _alarm_ids(hass: HomeAssistant, call: ServiceCall) -> list[str | None]:
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data["music_alarm_token"] = secrets.token_urlsafe(24)
     hass.http.register_view(SoundView())
+    websocket.async_register(hass)
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(PANEL_STATIC_URL, str(Path(__file__).parent / "frontend"), False)]
+    )
 
     def manager() -> AlarmManager:
         return hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data
@@ -106,7 +116,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -
     entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    _register_panel(hass)
     return True
+
+
+def _register_panel(hass: HomeAssistant) -> None:
+    if PANEL_URL_PATH in hass.data.get("frontend_panels", {}):
+        return
+    german = (hass.config.language or "").startswith("de")
+    frontend.async_register_built_in_panel(
+        hass,
+        component_name="custom",
+        sidebar_title="Wecker" if german else "Alarms",
+        sidebar_icon="mdi:alarm",
+        frontend_url_path=PANEL_URL_PATH,
+        require_admin=False,
+        config={"_panel_custom": {
+            "name": PANEL_COMPONENT,
+            "module_url": f"{PANEL_STATIC_URL}/music-alarm-panel.js?v={VERSION}",
+            "embed_iframe": False,
+            "trust_external": False,
+        }},
+    )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -> None:
+    frontend.async_remove_panel(hass, PANEL_URL_PATH)
 
 
 async def _async_reload(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -> None:

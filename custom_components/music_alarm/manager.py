@@ -57,6 +57,8 @@ class AlarmManager:
         self._fade_tasks: dict[str, asyncio.Task] = {}
         self._saved_volume: dict[str, dict[str, float]] = {}
         self._unsub_refresh: CALLBACK_TYPE | None = None
+        # platform -> (async_add_entities, factory(alarm_id) -> entities)
+        self.adders: dict[str, tuple] = {}
 
     # ------------------------------------------------------------- storage
 
@@ -85,11 +87,24 @@ class AlarmManager:
         alarm_id = uuid.uuid4().hex[:8]
         self.alarms[alarm_id] = {**DEFAULT_ALARM, **data, "id": alarm_id}
         await self.async_save()
+        # create the alarm's entities right away (no reload needed)
+        for add_entities, factory in self.adders.values():
+            add_entities(factory(alarm_id))
+        await self.async_reschedule(alarm_id)
         return alarm_id
 
     async def async_update(self, alarm_id: str, data: dict[str, Any], reschedule: bool = True) -> None:
+        renamed = "name" in data and data["name"] != self.alarms[alarm_id].get("name")
         self.alarms[alarm_id].update(data)
         await self.async_save()
+        if renamed:
+            from homeassistant.helpers import device_registry as dr
+
+            from .const import DOMAIN
+
+            dev_reg = dr.async_get(self.hass)
+            if device := dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)}):
+                dev_reg.async_update_device(device.id, name=f"Wecker {data['name']}")
         if reschedule:
             await self.async_reschedule(alarm_id)
 
@@ -98,15 +113,56 @@ class AlarmManager:
         self.alarms.pop(alarm_id, None)
         if unsub := self._timers.pop(alarm_id, None):
             unsub()
+        for d in (self.next_ring, self.skip_reason, self.ringing, self.snoozed_until):
+            d.pop(alarm_id, None)
         await self.async_save()
+        # remove its entities and device
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+        from .const import DOMAIN
+
+        ent_reg = er.async_get(self.hass)
+        for entry in list(ent_reg.entities.values()):
+            if entry.platform == DOMAIN and (entry.unique_id or "").startswith(f"{alarm_id}_"):
+                ent_reg.async_remove(entry.entity_id)
+        dev_reg = dr.async_get(self.hass)
+        if device := dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)}):
+            dev_reg.async_remove_device(device.id)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        """Alarms plus their runtime state, for the panel."""
+        out = []
+        for aid, alarm in self.alarms.items():
+            out.append({
+                **alarm,
+                "next_ring": (n.isoformat() if (n := self.next_ring.get(aid)) else None),
+                "skip_reason": self.skip_reason.get(aid),
+                "ringing": bool(self.ringing.get(aid)),
+                "snoozed_until": (s.isoformat() if (s := self.snoozed_until.get(aid)) else None),
+            })
+        out.sort(key=lambda a: a["time"])
+        return out
 
     # ------------------------------------------------------------- sounds
 
     def sound_dirs(self) -> list[str]:
         return [d for d in self.options.get(CONF_SOUND_DIRS, DEFAULT_SOUND_DIRS) if d]
 
+    async def async_list_sounds(self) -> dict[str, str]:
+        """list_sounds() off the event loop (folders may be on a network share)."""
+        import time as _time
+
+        cached = getattr(self, "_sound_cache", None)
+        if cached and _time.monotonic() - cached[0] < 60:
+            return cached[1]
+        sounds = await self.hass.async_add_executor_job(self.list_sounds)
+        self._sound_cache = (_time.monotonic(), sounds)
+        return sounds
+
     def list_sounds(self) -> dict[str, str]:
-        """value -> label. 'builtin:x.ogg' for bundled, 'file:/path' for extra dirs."""
+        """value -> label. 'builtin:x.ogg' for bundled, 'file:/path' for extra dirs.
+        Blocking – call through async_list_sounds()."""
         out: dict[str, str] = {}
         for name in sorted(os.listdir(BUILTIN_DIR)):
             if name.lower().endswith(AUDIO_EXT):

@@ -7,6 +7,7 @@ from .entity import AlarmEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     m = entry.runtime_data
+    m.adders["switch"] = (async_add_entities, lambda a: [AlarmSwitch(m, a, "enabled")])
     async_add_entities([AlarmSwitch(m, a, "enabled") for a in m.alarms])
 
 

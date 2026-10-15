@@ -7,6 +7,7 @@ from .entity import AlarmEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     m = entry.runtime_data
+    m.adders["binary_sensor"] = (async_add_entities, lambda a: [Ringing(m, a, "ringing")])
     async_add_entities([Ringing(m, a, "ringing") for a in m.alarms] + [Ringing(m, None, "any_ringing")])
 
 

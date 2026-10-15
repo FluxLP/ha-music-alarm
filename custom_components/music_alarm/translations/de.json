@@ -41,7 +41,7 @@
         },
         "data_description": {
           "media": "z. B. library://playlist/12, eine Tidal-/Spotify-URL oder ein Radiosender. Leer lassen für den Weckton.",
-          "keywords": "z. B. Uni-ZA, Urlaub",
+          "keywords": "z. B. Urlaub, Zeitausgleich, frei",
           "players": "Mehrere gleichzeitig: am besten eine Music-Assistant-Gruppe wählen, dann laufen sie synchron."
         }
       },
@@ -71,7 +71,7 @@
         },
         "data_description": {
           "media": "z. B. library://playlist/12, eine Tidal-/Spotify-URL oder ein Radiosender. Leer lassen für den Weckton.",
-          "keywords": "z. B. Uni-ZA, Urlaub",
+          "keywords": "z. B. Urlaub, Zeitausgleich, frei",
           "players": "Mehrere gleichzeitig: am besten eine Music-Assistant-Gruppe wählen, dann laufen sie synchron."
         }
       },

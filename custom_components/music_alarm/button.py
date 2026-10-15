@@ -7,6 +7,7 @@ from .entity import AlarmEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     m = entry.runtime_data
+    m.adders["button"] = (async_add_entities, lambda a: [AlarmButton(m, a, k) for k in ("stop", "snooze", "skip_next", "test")])
     entities = [AlarmButton(m, None, k) for k in ("stop_all", "snooze_all")]
     for a in m.alarms:
         entities += [AlarmButton(m, a, k) for k in ("stop", "snooze", "skip_next", "test")]

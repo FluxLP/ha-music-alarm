@@ -7,6 +7,7 @@ from .entity import AlarmEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     m = entry.runtime_data
+    m.adders["sensor"] = (async_add_entities, lambda a: [NextAlarm(m, a, "next_ring")])
     async_add_entities([NextAlarm(m, a, "next_ring") for a in m.alarms] + [NextAlarm(m, None, "next_alarm")])
 
 
