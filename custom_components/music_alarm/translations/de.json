@@ -1,0 +1,217 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Music Alarm",
+        "description": "Wecker, die über Music Assistant klingeln. Wecker legst du danach unter „Konfigurieren“ an."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Music Alarm ist schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Music Alarm",
+        "menu_options": {
+          "add_alarm": "Wecker hinzufügen",
+          "edit_alarm": "Wecker bearbeiten",
+          "remove_alarm": "Wecker löschen",
+          "settings": "Einstellungen"
+        }
+      },
+      "add_alarm": {
+        "title": "Neuer Wecker",
+        "data": {
+          "name": "Name",
+          "time": "Uhrzeit",
+          "days": "Wochentage (leer = einmalig)",
+          "players": "Lautsprecher / Gruppen (Music Assistant)",
+          "sound": "Weckton",
+          "media": "Statt Ton: Musik aus Music Assistant (URI, Link oder Playlist)",
+          "volume": "Lautstärke",
+          "fade_in": "Einblenden über",
+          "snooze": "Snooze-Dauer",
+          "max_minutes": "Automatisch beenden nach (0 = nie)",
+          "calendar_mode": "Kalender-Regel",
+          "calendars": "Kalender",
+          "keywords": "Stichwörter (kommagetrennt, leer = jeder Termin)",
+          "enabled": "Aktiv"
+        },
+        "data_description": {
+          "media": "z. B. library://playlist/12, eine Tidal-/Spotify-URL oder ein Radiosender. Leer lassen für den Weckton.",
+          "keywords": "z. B. Uni-ZA, Urlaub",
+          "players": "Mehrere gleichzeitig: am besten eine Music-Assistant-Gruppe wählen, dann laufen sie synchron."
+        }
+      },
+      "edit_alarm": {
+        "title": "Wecker bearbeiten",
+        "data": {
+          "alarm": "Wecker"
+        }
+      },
+      "edit_details": {
+        "title": "Wecker „{name}“",
+        "data": {
+          "name": "Name",
+          "time": "Uhrzeit",
+          "days": "Wochentage (leer = einmalig)",
+          "players": "Lautsprecher / Gruppen (Music Assistant)",
+          "sound": "Weckton",
+          "media": "Statt Ton: Musik aus Music Assistant (URI, Link oder Playlist)",
+          "volume": "Lautstärke",
+          "fade_in": "Einblenden über",
+          "snooze": "Snooze-Dauer",
+          "max_minutes": "Automatisch beenden nach (0 = nie)",
+          "calendar_mode": "Kalender-Regel",
+          "calendars": "Kalender",
+          "keywords": "Stichwörter (kommagetrennt, leer = jeder Termin)",
+          "enabled": "Aktiv"
+        },
+        "data_description": {
+          "media": "z. B. library://playlist/12, eine Tidal-/Spotify-URL oder ein Radiosender. Leer lassen für den Weckton.",
+          "keywords": "z. B. Uni-ZA, Urlaub",
+          "players": "Mehrere gleichzeitig: am besten eine Music-Assistant-Gruppe wählen, dann laufen sie synchron."
+        }
+      },
+      "remove_alarm": {
+        "title": "Wecker löschen",
+        "data": {
+          "alarm": "Wecker"
+        }
+      },
+      "settings": {
+        "title": "Einstellungen",
+        "data": {
+          "sound_dirs": "Ordner mit eigenen Tönen (einer pro Zeile)",
+          "lookahead_days": "Kalender so viele Tage vorausschauen"
+        },
+        "data_description": {
+          "sound_dirs": "z. B. /media/TrueNAS/sounds/wecker, wenn die NAS-Freigabe in Home Assistant als Medien-Speicher eingebunden ist."
+        }
+      }
+    },
+    "error": {
+      "no_players": "Bitte mindestens einen Lautsprecher wählen."
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "0": "Montag",
+        "1": "Dienstag",
+        "2": "Mittwoch",
+        "3": "Donnerstag",
+        "4": "Freitag",
+        "5": "Samstag",
+        "6": "Sonntag"
+      }
+    },
+    "calendar_mode": {
+      "options": {
+        "off": "Kalender nicht beachten",
+        "skip": "Nicht klingeln an Tagen mit passendem Termin",
+        "only": "Nur an Tagen mit passendem Termin klingeln"
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "enabled": {
+        "name": "Aktiv"
+      }
+    },
+    "time": {
+      "alarm_time": {
+        "name": "Uhrzeit"
+      }
+    },
+    "sensor": {
+      "next_ring": {
+        "name": "Nächstes Klingeln"
+      },
+      "next_alarm": {
+        "name": "Nächster Wecker"
+      }
+    },
+    "binary_sensor": {
+      "ringing": {
+        "name": "Klingelt"
+      },
+      "any_ringing": {
+        "name": "Ein Wecker klingelt"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Stopp"
+      },
+      "snooze": {
+        "name": "Snooze"
+      },
+      "skip_next": {
+        "name": "Nächsten überspringen"
+      },
+      "test": {
+        "name": "Testen"
+      },
+      "stop_all": {
+        "name": "Alle Wecker stoppen"
+      },
+      "snooze_all": {
+        "name": "Alle Wecker snoozen"
+      }
+    }
+  },
+  "services": {
+    "stop": {
+      "name": "Wecker stoppen",
+      "description": "Stoppt einen klingelnden oder gesnoozten Wecker. Ohne Angabe: alle.",
+      "fields": {
+        "alarm": {
+          "name": "Wecker",
+          "description": "Name, ID oder eine Entität des Weckers"
+        }
+      }
+    },
+    "snooze": {
+      "name": "Snooze",
+      "description": "Pausiert klingelnde Wecker und klingelt nach der Snooze-Dauer erneut.",
+      "fields": {
+        "alarm": {
+          "name": "Wecker",
+          "description": "Ohne Angabe: alle klingelnden"
+        },
+        "minutes": {
+          "name": "Minuten",
+          "description": "Abweichende Snooze-Dauer"
+        }
+      }
+    },
+    "skip_next": {
+      "name": "Nächsten überspringen",
+      "description": "Lässt das nächste Klingeln einmalig ausfallen.",
+      "fields": {
+        "alarm": {
+          "name": "Wecker",
+          "description": "Name, ID oder Entität"
+        },
+        "skip": {
+          "name": "Überspringen",
+          "description": "Aus = Überspringen zurücknehmen"
+        }
+      }
+    },
+    "ring_now": {
+      "name": "Jetzt klingeln",
+      "description": "Lässt einen Wecker sofort klingeln (zum Testen).",
+      "fields": {
+        "alarm": {
+          "name": "Wecker",
+          "description": "Name, ID oder Entität"
+        }
+      }
+    }
+  }
+}

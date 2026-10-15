@@ -1,0 +1,14 @@
+{
+  "domain": "music_alarm",
+  "name": "Music Alarm",
+  "codeowners": ["@FluxLP"],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "after_dependencies": ["calendar", "media_player", "music_assistant"],
+  "documentation": "https://github.com/FluxLP/ha-music-alarm",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/FluxLP/ha-music-alarm/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

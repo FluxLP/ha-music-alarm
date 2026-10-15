@@ -1,0 +1,408 @@
+"""Alarm logic: storage, scheduling, calendar rules, playback."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import uuid
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_point_in_time, async_track_time_interval
+from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    AUDIO_EXT,
+    CONF_LOOKAHEAD,
+    CONF_SOUND_DIRS,
+    DEFAULT_ALARM,
+    DEFAULT_LOOKAHEAD,
+    DEFAULT_SOUND_DIRS,
+    EVENT_RINGING,
+    EVENT_SKIPPED,
+    EVENT_SNOOZED,
+    EVENT_STOPPED,
+    MODE_ONLY,
+    MODE_SKIP,
+    SIGNAL_UPDATE,
+    SOUND_URL,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+BUILTIN_DIR = os.path.join(os.path.dirname(__file__), "sounds")
+
+
+class AlarmManager:
+    """Keeps the alarms, schedules them and rings them."""
+
+    def __init__(self, hass: HomeAssistant, options: dict[str, Any]) -> None:
+        self.hass = hass
+        self.options = options
+        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.alarms: dict[str, dict[str, Any]] = {}
+        # runtime state per alarm
+        self.next_ring: dict[str, datetime | None] = {}
+        self.skip_reason: dict[str, str | None] = {}
+        self.ringing: dict[str, bool] = {}
+        self.snoozed_until: dict[str, datetime | None] = {}
+        self._timers: dict[str, CALLBACK_TYPE] = {}
+        self._stop_timers: dict[str, CALLBACK_TYPE] = {}
+        self._fade_tasks: dict[str, asyncio.Task] = {}
+        self._saved_volume: dict[str, dict[str, float]] = {}
+        self._unsub_refresh: CALLBACK_TYPE | None = None
+
+    # ------------------------------------------------------------- storage
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() or {}
+        for alarm in data.get("alarms", []):
+            self.alarms[alarm["id"]] = {**DEFAULT_ALARM, **alarm}
+        # re-evaluate calendars regularly (events get added/removed)
+        self._unsub_refresh = async_track_time_interval(
+            self.hass, self._async_periodic, timedelta(minutes=15)
+        )
+        await self.async_reschedule_all()
+
+    async def async_save(self) -> None:
+        await self._store.async_save({"alarms": list(self.alarms.values())})
+
+    async def async_unload(self) -> None:
+        if self._unsub_refresh:
+            self._unsub_refresh()
+        for unsub in list(self._timers.values()) + list(self._stop_timers.values()):
+            unsub()
+        for task in self._fade_tasks.values():
+            task.cancel()
+
+    async def async_add(self, data: dict[str, Any]) -> str:
+        alarm_id = uuid.uuid4().hex[:8]
+        self.alarms[alarm_id] = {**DEFAULT_ALARM, **data, "id": alarm_id}
+        await self.async_save()
+        return alarm_id
+
+    async def async_update(self, alarm_id: str, data: dict[str, Any], reschedule: bool = True) -> None:
+        self.alarms[alarm_id].update(data)
+        await self.async_save()
+        if reschedule:
+            await self.async_reschedule(alarm_id)
+
+    async def async_remove(self, alarm_id: str) -> None:
+        await self.async_stop(alarm_id, reason="removed")
+        self.alarms.pop(alarm_id, None)
+        if unsub := self._timers.pop(alarm_id, None):
+            unsub()
+        await self.async_save()
+
+    # ------------------------------------------------------------- sounds
+
+    def sound_dirs(self) -> list[str]:
+        return [d for d in self.options.get(CONF_SOUND_DIRS, DEFAULT_SOUND_DIRS) if d]
+
+    def list_sounds(self) -> dict[str, str]:
+        """value -> label. 'builtin:x.ogg' for bundled, 'file:/path' for extra dirs."""
+        out: dict[str, str] = {}
+        for name in sorted(os.listdir(BUILTIN_DIR)):
+            if name.lower().endswith(AUDIO_EXT):
+                out[f"builtin:{name}"] = os.path.splitext(name)[0]
+        seen_dirs: set[str] = set()
+        for base in self.sound_dirs():
+            if not os.path.isdir(base):
+                continue
+            for root, dirs, files in os.walk(base):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                if root.count(os.sep) - base.count(os.sep) > 3 or root in seen_dirs:
+                    continue
+                seen_dirs.add(root)
+                for name in sorted(files):
+                    if name.lower().endswith(AUDIO_EXT) and not name.startswith("."):
+                        path = os.path.join(root, name)
+                        rel = os.path.relpath(path, base)
+                        out[f"file:{path}"] = f"{os.path.splitext(rel)[0]} ({os.path.basename(base)})"
+        return out
+
+    def resolve_sound_path(self, value: str) -> str | None:
+        """Only files that list_sounds() would offer can be served."""
+        if value.startswith("builtin:"):
+            path = os.path.join(BUILTIN_DIR, os.path.basename(value[8:]))
+            return path if os.path.isfile(path) else None
+        if value.startswith("file:"):
+            path = os.path.realpath(value[5:])
+            for base in self.sound_dirs():
+                base = os.path.realpath(base)
+                if path.startswith(base + os.sep) and os.path.isfile(path) and path.lower().endswith(AUDIO_EXT):
+                    return path
+        return None
+
+    def _media_for(self, alarm: dict[str, Any]) -> tuple[str, str]:
+        """(media_content_id, media_content_type) to play."""
+        if alarm.get("media"):
+            return alarm["media"], "music"
+        token = self.hass.data.get("music_alarm_token", "")
+        try:
+            base = get_url(self.hass, prefer_external=False, allow_cloud=False)
+        except NoURLAvailableError:
+            base = "http://homeassistant.local:8123"
+        from urllib.parse import quote
+
+        return f"{base}{SOUND_URL}/{token}?s={quote(alarm['sound'])}", "music"
+
+    # ------------------------------------------------------------- calendar
+
+    async def _calendar_events(self, alarm: dict[str, Any], day: date) -> list[dict[str, Any]]:
+        if not alarm.get("calendars"):
+            return []
+        start = dt_util.start_of_local_day(day)
+        end = start + timedelta(days=1)
+        try:
+            resp = await self.hass.services.async_call(
+                "calendar",
+                "get_events",
+                {"entity_id": alarm["calendars"], "start_date_time": start, "end_date_time": end},
+                blocking=True,
+                return_response=True,
+            )
+        except Exception as err:  # calendar unavailable must not break alarms
+            _LOGGER.warning("Calendar lookup for %s failed: %s", alarm["name"], err)
+            return []
+        events: list[dict[str, Any]] = []
+        for data in (resp or {}).values():
+            events.extend(data.get("events", []))
+        return events
+
+    @staticmethod
+    def _matches(events: list[dict[str, Any]], keywords: str) -> dict[str, Any] | None:
+        words = [w.strip().lower() for w in (keywords or "").split(",") if w.strip()]
+        for ev in events:
+            text = f"{ev.get('summary', '')} {ev.get('description', '')}".lower()
+            if not words or any(w in text for w in words):
+                return ev
+        return None
+
+    async def _calendar_allows(self, alarm: dict[str, Any], day: date) -> tuple[bool, str | None]:
+        mode = alarm.get("calendar_mode")
+        if mode not in (MODE_SKIP, MODE_ONLY) or not alarm.get("calendars"):
+            return True, None
+        hit = self._matches(await self._calendar_events(alarm, day), alarm.get("keywords", ""))
+        if mode == MODE_SKIP and hit:
+            return False, f"Kalender: {hit.get('summary', '')}"
+        if mode == MODE_ONLY and not hit:
+            return False, "Kalender: kein passender Termin"
+        return True, None
+
+    # ------------------------------------------------------------- scheduling
+
+    def _occurrence(self, alarm: dict[str, Any], day: date) -> datetime:
+        h, m = (int(x) for x in alarm["time"].split(":")[:2])
+        return dt_util.as_local(datetime.combine(day, time(h, m), tzinfo=dt_util.get_default_time_zone()))
+
+    async def _compute_next(self, alarm: dict[str, Any]) -> tuple[datetime | None, str | None]:
+        """Next time the alarm really rings, and why earlier days are skipped."""
+        if not alarm.get("enabled"):
+            return None, None
+        now = dt_util.now()
+        days = alarm.get("days") or []
+        skip_next = alarm.get("skip_next")
+        first_reason = None
+        for offset in range(int(self.options.get(CONF_LOOKAHEAD, DEFAULT_LOOKAHEAD)) + 1):
+            day = (now + timedelta(days=offset)).date()
+            if days and day.weekday() not in days:
+                continue
+            when = self._occurrence(alarm, day)
+            if when <= now:
+                continue
+            ok, reason = await self._calendar_allows(alarm, day)
+            if not ok:
+                first_reason = first_reason or f"{day:%d.%m.}: {reason}"
+                continue
+            if skip_next:
+                skip_next = False
+                first_reason = first_reason or f"{day:%d.%m.}: einmalig übersprungen"
+                continue
+            return when, first_reason
+        return None, first_reason
+
+    async def async_reschedule(self, alarm_id: str) -> None:
+        if unsub := self._timers.pop(alarm_id, None):
+            unsub()
+        alarm = self.alarms.get(alarm_id)
+        if not alarm:
+            return
+        when, reason = await self._compute_next(alarm)
+        snooze = self.snoozed_until.get(alarm_id)
+        self.next_ring[alarm_id] = when
+        self.skip_reason[alarm_id] = reason
+        target = min(x for x in (when, snooze) if x) if (when or snooze) else None
+        if target:
+            self._timers[alarm_id] = async_track_point_in_time(
+                self.hass, self._make_trigger(alarm_id, target), target
+            )
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    async def async_reschedule_all(self) -> None:
+        for alarm_id in list(self.alarms):
+            await self.async_reschedule(alarm_id)
+
+    async def _async_periodic(self, _now: datetime) -> None:
+        await self.async_reschedule_all()
+
+    def _make_trigger(self, alarm_id: str, target: datetime):
+        @callback
+        def _fire(_now: datetime) -> None:
+            self._timers.pop(alarm_id, None)
+            self.hass.async_create_task(self._async_triggered(alarm_id, target))
+
+        return _fire
+
+    async def _async_triggered(self, alarm_id: str, target: datetime) -> None:
+        alarm = self.alarms.get(alarm_id)
+        if not alarm:
+            return
+        snoozed = self.snoozed_until.get(alarm_id)
+        if snoozed and abs((snoozed - target).total_seconds()) < 1:
+            self.snoozed_until[alarm_id] = None
+        elif alarm.get("skip_next"):
+            # the skip was used for this occurrence
+            await self.async_update(alarm_id, {"skip_next": False})
+            self.hass.bus.async_fire(EVENT_SKIPPED, {"alarm_id": alarm_id, "name": alarm["name"]})
+            return
+        else:
+            # calendars may have changed since the timer was set
+            ok, reason = await self._calendar_allows(alarm, target.date())
+            if not ok:
+                _LOGGER.info("Alarm %s skipped: %s", alarm["name"], reason)
+                self.hass.bus.async_fire(EVENT_SKIPPED, {"alarm_id": alarm_id, "name": alarm["name"], "reason": reason})
+                await self.async_reschedule(alarm_id)
+                return
+            if not alarm.get("days"):  # one-time alarm
+                await self.async_update(alarm_id, {"enabled": False}, reschedule=False)
+        await self.async_ring(alarm_id)
+        await self.async_reschedule(alarm_id)
+
+    # ------------------------------------------------------------- ringing
+
+    async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        try:
+            await self.hass.services.async_call(domain, service, data, blocking=True)
+        except Exception as err:
+            _LOGGER.warning("%s.%s failed for %s: %s", domain, service, data.get("entity_id"), err)
+
+    async def async_ring(self, alarm_id: str) -> None:
+        alarm = self.alarms[alarm_id]
+        players = alarm.get("players") or []
+        if not players:
+            _LOGGER.warning("Alarm %s has no speakers", alarm["name"])
+        media_id, media_type = self._media_for(alarm)
+        target = alarm["volume"] / 100
+        fade = int(alarm.get("fade_in") or 0)
+
+        # remember volumes to restore them afterwards
+        self._saved_volume[alarm_id] = {
+            p: st.attributes.get("volume_level")
+            for p in players
+            if (st := self.hass.states.get(p)) and st.attributes.get("volume_level") is not None
+        }
+        self.ringing[alarm_id] = True
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        self.hass.bus.async_fire(EVENT_RINGING, {"alarm_id": alarm_id, "name": alarm["name"], "players": players})
+
+        start_volume = 0.02 if fade else target
+        for p in players:
+            await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": start_volume})
+            await self._call("media_player", "play_media", {
+                "entity_id": p, "media_content_id": media_id, "media_content_type": media_type,
+            })
+            if not alarm.get("media"):  # short tones repeat until stopped
+                await self._call("media_player", "repeat_set", {"entity_id": p, "repeat": "one"})
+
+        if fade and players:
+            self._fade_tasks[alarm_id] = self.hass.async_create_task(
+                self._fade(alarm_id, players, start_volume, target, fade)
+            )
+        max_minutes = int(alarm.get("max_minutes") or 0)
+        if max_minutes:
+            if unsub := self._stop_timers.pop(alarm_id, None):
+                unsub()
+
+            @callback
+            def _timeout(_now: datetime) -> None:
+                self._stop_timers.pop(alarm_id, None)
+                self.hass.async_create_task(self.async_stop(alarm_id, reason="timeout"))
+
+            self._stop_timers[alarm_id] = async_track_point_in_time(
+                self.hass, _timeout, dt_util.now() + timedelta(minutes=max_minutes)
+            )
+
+    async def _fade(self, alarm_id: str, players: list[str], start: float, target: float, seconds: int) -> None:
+        steps = max(1, min(30, seconds // 2))
+        try:
+            for i in range(1, steps + 1):
+                await asyncio.sleep(seconds / steps)
+                if not self.ringing.get(alarm_id):
+                    return
+                level = round(start + (target - start) * i / steps, 3)
+                for p in players:
+                    await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": level})
+        except asyncio.CancelledError:
+            pass
+
+    async def _silence(self, alarm_id: str) -> None:
+        alarm = self.alarms.get(alarm_id) or {}
+        if task := self._fade_tasks.pop(alarm_id, None):
+            task.cancel()
+        if unsub := self._stop_timers.pop(alarm_id, None):
+            unsub()
+        for p in alarm.get("players") or []:
+            await self._call("media_player", "media_stop", {"entity_id": p})
+            if not alarm.get("media"):
+                await self._call("media_player", "repeat_set", {"entity_id": p, "repeat": "off"})
+        for p, vol in (self._saved_volume.pop(alarm_id, {}) or {}).items():
+            await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": vol})
+        self.ringing[alarm_id] = False
+
+    async def async_stop(self, alarm_id: str | None = None, reason: str = "stopped") -> None:
+        """Stop ringing (and cancel a pending snooze). None = all alarms."""
+        ids = [alarm_id] if alarm_id else list(self.alarms)
+        for aid in ids:
+            was_active = self.ringing.get(aid) or self.snoozed_until.get(aid)
+            if not was_active:
+                continue
+            await self._silence(aid)
+            self.snoozed_until[aid] = None
+            self.hass.bus.async_fire(EVENT_STOPPED, {"alarm_id": aid, "name": self.alarms.get(aid, {}).get("name"), "reason": reason})
+            await self.async_reschedule(aid)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    async def async_snooze(self, alarm_id: str | None = None, minutes: int | None = None) -> None:
+        """Snooze ringing alarms. None = every alarm that is ringing."""
+        ids = [alarm_id] if alarm_id else [a for a, r in self.ringing.items() if r]
+        for aid in ids:
+            if not self.ringing.get(aid):
+                continue
+            await self._silence(aid)
+            mins = minutes or int(self.alarms[aid].get("snooze") or 9)
+            until = dt_util.now() + timedelta(minutes=mins)
+            self.snoozed_until[aid] = until
+            self.hass.bus.async_fire(EVENT_SNOOZED, {"alarm_id": aid, "name": self.alarms[aid]["name"], "until": until.isoformat()})
+            await self.async_reschedule(aid)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    async def async_skip_next(self, alarm_id: str, skip: bool = True) -> None:
+        await self.async_update(alarm_id, {"skip_next": skip})
+
+    def any_ringing(self) -> bool:
+        return any(self.ringing.values())
+
+    def next_alarm(self) -> tuple[str | None, datetime | None]:
+        candidates = [(t, a) for a, t in self.next_ring.items() if t]
+        candidates += [(t, a) for a, t in self.snoozed_until.items() if t]
+        if not candidates:
+            return None, None
+        t, a = min(candidates)
+        return a, t

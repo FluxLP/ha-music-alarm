@@ -1,0 +1,47 @@
+"""Constants for Music Alarm."""
+
+DOMAIN = "music_alarm"
+STORAGE_KEY = "music_alarm.alarms"
+STORAGE_VERSION = 1
+
+PLATFORMS = ["switch", "time", "sensor", "binary_sensor", "button"]
+
+SOUND_URL = "/api/music_alarm/sound"
+AUDIO_EXT = (".ogg", ".mp3", ".flac", ".m4a", ".wav", ".aac", ".opus")
+
+# global options
+CONF_SOUND_DIRS = "sound_dirs"
+DEFAULT_SOUND_DIRS = ["/media/sounds/wecker", "/media"]
+CONF_LOOKAHEAD = "lookahead_days"
+DEFAULT_LOOKAHEAD = 14
+
+# calendar rule modes
+MODE_OFF = "off"
+MODE_SKIP = "skip"  # don't ring on days with a matching event
+MODE_ONLY = "only"  # only ring on days with a matching event
+
+# defaults for a new alarm
+DEFAULT_ALARM = {
+    "name": "Wecker",
+    "time": "07:00",
+    "days": [0, 1, 2, 3, 4],
+    "enabled": True,
+    "sound": "builtin:Oxygen.ogg",
+    "media": "",
+    "players": [],
+    "volume": 30,
+    "fade_in": 60,
+    "snooze": 9,
+    "max_minutes": 15,
+    "calendars": [],
+    "keywords": "",
+    "calendar_mode": MODE_OFF,
+    "skip_next": False,
+}
+
+EVENT_RINGING = "music_alarm_ringing"
+EVENT_STOPPED = "music_alarm_stopped"
+EVENT_SNOOZED = "music_alarm_snoozed"
+EVENT_SKIPPED = "music_alarm_skipped"
+
+SIGNAL_UPDATE = "music_alarm_update"

@@ -1,0 +1,217 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Music Alarm",
+        "description": "Alarm clocks that ring through Music Assistant. Add alarms afterwards via “Configure”."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Music Alarm is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Music Alarm",
+        "menu_options": {
+          "add_alarm": "Add alarm",
+          "edit_alarm": "Edit alarm",
+          "remove_alarm": "Remove alarm",
+          "settings": "Settings"
+        }
+      },
+      "add_alarm": {
+        "title": "New alarm",
+        "data": {
+          "name": "Name",
+          "time": "Time",
+          "days": "Weekdays (empty = once)",
+          "players": "Speakers / groups (Music Assistant)",
+          "sound": "Alarm sound",
+          "media": "Instead of a tone: music from Music Assistant (URI, link or playlist)",
+          "volume": "Volume",
+          "fade_in": "Fade in over",
+          "snooze": "Snooze duration",
+          "max_minutes": "Stop automatically after (0 = never)",
+          "calendar_mode": "Calendar rule",
+          "calendars": "Calendars",
+          "keywords": "Keywords (comma separated, empty = any event)",
+          "enabled": "Enabled"
+        },
+        "data_description": {
+          "media": "e.g. library://playlist/12, a Tidal/Spotify URL or a radio station. Leave empty to use the alarm sound.",
+          "keywords": "e.g. Day off, Vacation",
+          "players": "Several at once: pick a Music Assistant group so they play in sync."
+        }
+      },
+      "edit_alarm": {
+        "title": "Edit alarm",
+        "data": {
+          "alarm": "Alarm"
+        }
+      },
+      "edit_details": {
+        "title": "Alarm “{name}”",
+        "data": {
+          "name": "Name",
+          "time": "Time",
+          "days": "Weekdays (empty = once)",
+          "players": "Speakers / groups (Music Assistant)",
+          "sound": "Alarm sound",
+          "media": "Instead of a tone: music from Music Assistant (URI, link or playlist)",
+          "volume": "Volume",
+          "fade_in": "Fade in over",
+          "snooze": "Snooze duration",
+          "max_minutes": "Stop automatically after (0 = never)",
+          "calendar_mode": "Calendar rule",
+          "calendars": "Calendars",
+          "keywords": "Keywords (comma separated, empty = any event)",
+          "enabled": "Enabled"
+        },
+        "data_description": {
+          "media": "e.g. library://playlist/12, a Tidal/Spotify URL or a radio station. Leave empty to use the alarm sound.",
+          "keywords": "e.g. Day off, Vacation",
+          "players": "Several at once: pick a Music Assistant group so they play in sync."
+        }
+      },
+      "remove_alarm": {
+        "title": "Remove alarm",
+        "data": {
+          "alarm": "Alarm"
+        }
+      },
+      "settings": {
+        "title": "Settings",
+        "data": {
+          "sound_dirs": "Folders with own sounds (one per line)",
+          "lookahead_days": "Look this many days ahead in calendars"
+        },
+        "data_description": {
+          "sound_dirs": "e.g. /media/NAS/sounds/alarm when the NAS share is added as media storage in Home Assistant."
+        }
+      }
+    },
+    "error": {
+      "no_players": "Please pick at least one speaker."
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
+      }
+    },
+    "calendar_mode": {
+      "options": {
+        "off": "Ignore calendars",
+        "skip": "Don't ring on days with a matching event",
+        "only": "Only ring on days with a matching event"
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "enabled": {
+        "name": "Enabled"
+      }
+    },
+    "time": {
+      "alarm_time": {
+        "name": "Time"
+      }
+    },
+    "sensor": {
+      "next_ring": {
+        "name": "Next ring"
+      },
+      "next_alarm": {
+        "name": "Next alarm"
+      }
+    },
+    "binary_sensor": {
+      "ringing": {
+        "name": "Ringing"
+      },
+      "any_ringing": {
+        "name": "An alarm is ringing"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Stop"
+      },
+      "snooze": {
+        "name": "Snooze"
+      },
+      "skip_next": {
+        "name": "Skip next"
+      },
+      "test": {
+        "name": "Test"
+      },
+      "stop_all": {
+        "name": "Stop all alarms"
+      },
+      "snooze_all": {
+        "name": "Snooze all alarms"
+      }
+    }
+  },
+  "services": {
+    "stop": {
+      "name": "Stop alarm",
+      "description": "Stops a ringing or snoozed alarm. Without an alarm: all.",
+      "fields": {
+        "alarm": {
+          "name": "Alarm",
+          "description": "Name, id or an entity of the alarm"
+        }
+      }
+    },
+    "snooze": {
+      "name": "Snooze",
+      "description": "Pauses ringing alarms and rings again after the snooze time.",
+      "fields": {
+        "alarm": {
+          "name": "Alarm",
+          "description": "Without an alarm: all ringing"
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "Different snooze time"
+        }
+      }
+    },
+    "skip_next": {
+      "name": "Skip next",
+      "description": "Skips the next ring once.",
+      "fields": {
+        "alarm": {
+          "name": "Alarm",
+          "description": "Name, id or entity"
+        },
+        "skip": {
+          "name": "Skip",
+          "description": "Off = undo skipping"
+        }
+      }
+    },
+    "ring_now": {
+      "name": "Ring now",
+      "description": "Rings an alarm right away (for testing).",
+      "fields": {
+        "alarm": {
+          "name": "Alarm",
+          "description": "Name, id or entity"
+        }
+      }
+    }
+  }
+}
