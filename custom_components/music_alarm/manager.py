@@ -128,9 +128,18 @@ class AlarmManager:
             if entry.platform == DOMAIN and (entry.unique_id or "").startswith(f"{alarm_id}_"):
                 ent_reg.async_remove(entry.entity_id)
         dev_reg = dr.async_get(self.hass)
-        if device := dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)}):
+        if device := self._device(dev_reg, alarm_id):
             dev_reg.async_remove_device(device.id)
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    def _device(self, dev_reg, alarm_id: str):
+        """Device of an alarm (works with old and new device registry APIs)."""
+        from .const import DOMAIN
+
+        entries = self.hass.config_entries.async_entries(DOMAIN)
+        if hasattr(dev_reg, "async_get_device_by_identifier") and entries:
+            return dev_reg.async_get_device_by_identifier((DOMAIN, alarm_id), entries[0].entry_id)
+        return dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)})
 
     # ------------------------------------------------------------- naming
 
@@ -157,7 +166,7 @@ class AlarmManager:
 
         alarm = self.alarms.get(alarm_id)
         dev_reg, ent_reg = dr.async_get(self.hass), er.async_get(self.hass)
-        device = dev_reg.async_get_device(identifiers={(DOMAIN, alarm_id)})
+        device = self._device(dev_reg, alarm_id)
         if not alarm or not device:
             return
         new_name = self.device_name(alarm)
