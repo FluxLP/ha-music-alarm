@@ -233,13 +233,48 @@ class AlarmManager:
         return events
 
     @staticmethod
-    def _matches(events: list[dict[str, Any]], keywords: str) -> dict[str, Any] | None:
-        words = [w.strip().lower() for w in (keywords or "").split(",") if w.strip()]
+    def _norm(text: str) -> str:
+        """Loose form for comparing: case, spaces, dashes and umlaut spellings
+        don't matter ("Uni - ZA" == "uni-za", "Urlaub" == "URLAUB")."""
+        import re
+        import unicodedata
+
+        text = (text or "").lower()
+        for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+            text = text.replace(a, b)
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+        return re.sub(r"[^a-z0-9]+", "", text)
+
+    @classmethod
+    def _matches(cls, events: list[dict[str, Any]], keywords: str) -> dict[str, Any] | None:
+        words = [cls._norm(w) for w in (keywords or "").split(",") if cls._norm(w)]
         for ev in events:
-            text = f"{ev.get('summary', '')} {ev.get('description', '')}".lower()
+            text = cls._norm(f"{ev.get('summary', '')} {ev.get('description', '')}")
             if not words or any(w in text for w in words):
                 return ev
         return None
+
+    async def async_calendar_check(self, alarm_id: str, days: int = 7) -> list[dict[str, Any]]:
+        """What the alarm sees in its calendars for the coming days – for the panel."""
+        alarm = self.alarms[alarm_id]
+        out = []
+        today = dt_util.now().date()
+        for offset in range(days):
+            day = today + timedelta(days=offset)
+            events = await self._calendar_events(alarm, day) if alarm.get("calendars") else []
+            hit = self._matches(events, alarm.get("keywords", "")) if events else None
+            ok, reason = await self._calendar_allows(alarm, day)
+            scheduled = not alarm.get("days") or day.weekday() in alarm["days"]
+            out.append({
+                "date": day.isoformat(),
+                "weekday": day.weekday(),
+                "scheduled": scheduled,
+                "events": [ev.get("summary", "") for ev in events],
+                "match": hit.get("summary") if hit else None,
+                "rings": scheduled and ok,
+                "reason": reason,
+            })
+        return out
 
     async def _calendar_allows(self, alarm: dict[str, Any], day: date) -> tuple[bool, str | None]:
         mode = alarm.get("calendar_mode")

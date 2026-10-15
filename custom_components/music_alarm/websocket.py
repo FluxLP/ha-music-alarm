@@ -52,10 +52,29 @@ ALARM_SCHEMA = vol.Schema({
 @websocket_api.websocket_command({vol.Required("type"): "music_alarm/state"})
 @websocket_api.async_response
 async def ws_state(hass, connection, msg):
-    if not _manager(hass):
+    m = _manager(hass)
+    if not m:
         connection.send_error(msg["id"], "not_loaded", "Music Alarm is not set up")
         return
+    # opening the panel re-checks calendars (new events show up right away)
+    import time
+
+    if time.monotonic() - getattr(m, "_last_panel_refresh", 0) > 30:
+        m._last_panel_refresh = time.monotonic()
+        await m.async_reschedule_all()
     connection.send_result(msg["id"], await _state(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "music_alarm/calendar_check", vol.Required("alarm_id"): str})
+@websocket_api.async_response
+async def ws_calendar_check(hass, connection, msg):
+    m = _manager(hass)
+    aid = msg["alarm_id"]
+    if aid not in m.alarms:
+        connection.send_error(msg["id"], "not_found", "Unknown alarm")
+        return
+    await m.async_reschedule(aid)
+    connection.send_result(msg["id"], {"days": await m.async_calendar_check(aid), "alarms": m.snapshot()})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "music_alarm/subscribe"})
@@ -91,22 +110,22 @@ async def ws_save(hass, connection, msg):
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "music_alarm/delete", vol.Required("id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "music_alarm/delete", vol.Required("alarm_id"): str})
 @websocket_api.async_response
 async def ws_delete(hass, connection, msg):
-    await _manager(hass).async_remove(msg["id"])
+    await _manager(hass).async_remove(msg["alarm_id"])
     connection.send_result(msg["id"], await _state(hass))
 
 
 @websocket_api.websocket_command({
     vol.Required("type"): "music_alarm/action",
-    vol.Required("id"): str,
+    vol.Required("alarm_id"): str,
     vol.Required("action"): vol.In(["test", "stop", "snooze", "skip", "toggle"]),
 })
 @websocket_api.async_response
 async def ws_action(hass, connection, msg):
     m = _manager(hass)
-    aid, action = msg["id"], msg["action"]
+    aid, action = msg["alarm_id"], msg["action"]
     if aid not in m.alarms:
         connection.send_error(msg["id"], "not_found", "Unknown alarm")
         return
@@ -180,5 +199,5 @@ async def ws_ma_search(hass, connection, msg):
 
 
 def async_register(hass: HomeAssistant) -> None:
-    for handler in (ws_state, ws_subscribe, ws_save, ws_delete, ws_action, ws_ma_search):
+    for handler in (ws_state, ws_subscribe, ws_save, ws_delete, ws_action, ws_ma_search, ws_calendar_check):
         websocket_api.async_register_command(hass, handler)

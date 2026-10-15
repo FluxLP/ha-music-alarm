@@ -23,6 +23,10 @@ const TEXT = {
     enabled: "Aktiv", save: "Speichern", cancel: "Abbrechen", delete: "Löschen", confirmDelete: "Wirklich löschen?",
     needSpeaker: "Bitte mindestens einen Lautsprecher wählen.", needName: "Bitte einen Namen eingeben.",
     advanced: "Weitere Einstellungen", saved: "Gespeichert", deleted: "Gelöscht",
+    calCheck: "Kalender prüfen", calRule: "Kalender", ruleSkip: "nicht klingeln bei", ruleOnly: "nur klingeln bei", anyEvent: "jedem Termin",
+    calTitle: "Kalender der nächsten Tage", calNoEvents: "keine Termine", calRings: "klingelt", calSkips: "klingelt nicht", calNotScheduled: "kein Wecktag",
+    calHint: "Hier stehen die Termine, die Home Assistant aus den gewählten Kalendern sieht. Fehlt ein Termin, liegt er in einem Kalender, den Home Assistant nicht kennt – oder Home Assistant hat ihn noch nicht abgeholt (Google: alle 15 Minuten).",
+    close: "Schließen",
     tabTone: "Weckton", tabMA: "Music Assistant", maSearch: "Playlist, Radiosender, Album oder Song suchen…",
     maLibrary: "Deine Playlists und Radiosender", maNone: "Nichts gefunden.", maOff: "Music Assistant ist in Home Assistant nicht eingerichtet.",
     maManual: "Link von Hand eingeben", maSelected: "Ausgewählt", types: { playlist: "Playlist", radio: "Radio", album: "Album", track: "Song", artist: "Interpret" },
@@ -46,6 +50,10 @@ const TEXT = {
     enabled: "Enabled", save: "Save", cancel: "Cancel", delete: "Delete", confirmDelete: "Really delete?",
     needSpeaker: "Please pick at least one speaker.", needName: "Please enter a name.",
     advanced: "More settings", saved: "Saved", deleted: "Deleted",
+    calCheck: "Check calendar", calRule: "Calendar", ruleSkip: "don't ring on", ruleOnly: "only ring on", anyEvent: "any event",
+    calTitle: "Calendar for the coming days", calNoEvents: "no events", calRings: "rings", calSkips: "doesn't ring", calNotScheduled: "not an alarm day",
+    calHint: "These are the events Home Assistant sees in the selected calendars. If one is missing, it is in a calendar Home Assistant doesn't know – or Home Assistant hasn't fetched it yet (Google: every 15 minutes).",
+    close: "Close",
     tabTone: "Alarm tone", tabMA: "Music Assistant", maSearch: "Search a playlist, radio station, album or song…",
     maLibrary: "Your playlists and radio stations", maNone: "Nothing found.", maOff: "Music Assistant is not set up in Home Assistant.",
     maManual: "Enter a link manually", maSelected: "Selected", types: { playlist: "Playlist", radio: "Radio", album: "Album", track: "Song", artist: "Artist" },
@@ -252,12 +260,14 @@ class MusicAlarmPanel extends HTMLElement {
           ? `${esc(t.nextRing)}: <b>${a.next_ring ? esc(this._fmtDay(a.next_ring)) : esc(t.noNext)}</b>${a.skip_next ? ` <span class="badge warn">${esc(t.skipNext)}</span>` : ""}`
           : esc(t.off)} ${state}</div>
         ${a.enabled && a.skip_reason ? `<div class="reason">${esc(t.skipped)} – ${esc(a.skip_reason)}</div>` : ""}
+        ${a.calendar_mode !== "off" && a.calendars.length ? `<div class="muted rule">${esc(t.calRule)}: ${esc(a.calendars.map((c) => this._hass.states[c]?.attributes.friendly_name || c).join(", "))} · ${esc(a.calendar_mode === "skip" ? t.ruleSkip : t.ruleOnly)} ${a.keywords ? `„${esc(a.keywords)}“` : esc(t.anyEvent)}</div>` : ""}
         <div class="actions">
           ${a.ringing || a.snoozed_until ? `<button data-act="stop" class="primary">${esc(t.stop)}</button>` : ""}
           ${a.ringing ? `<button data-act="snooze">${esc(t.snooze)}</button>` : ""}
           <button data-act="edit">${esc(t.edit)}</button>
           <button data-act="test">${svg(ICON.play, 16)} ${esc(t.test)}</button>
           ${a.enabled ? `<button data-act="skip">${esc(a.skip_next ? t.unskip : t.skipNext)}</button>` : ""}
+          ${a.calendar_mode !== "off" && a.calendars.length ? `<button data-act="calcheck">${esc(t.calCheck)}</button>` : ""}
         </div>
       </div>`;
     }).join("");
@@ -266,11 +276,44 @@ class MusicAlarmPanel extends HTMLElement {
       const act = el.dataset.act;
       el.addEventListener(act === "toggle" ? "change" : "click", async () => {
         if (act === "edit") return this._open(this._alarms.find((a) => a.id === id));
-        const r = await this._hass.callWS({ type: "music_alarm/action", id, action: act });
-        this._alarms = r.alarms;
+        if (act === "calcheck") return this._calendarCheck(id);
+        try {
+          const r = await this._hass.callWS({ type: "music_alarm/action", alarm_id: id, action: act });
+          this._alarms = r.alarms;
+        } catch (e) {
+          this._toast(e.message || String(e));
+        }
         this._renderList();
       });
     });
+  }
+
+  // ------------------------------------------------------------ calendar check
+
+  async _calendarCheck(id) {
+    const t = this.t;
+    const dlg = this.shadowRoot.getElementById("dialog");
+    const alarm = this._alarms.find((a) => a.id === id);
+    dlg.innerHTML = `<div class="backdrop"><div class="dialog"><h2>${esc(t.calTitle)} – ${esc(alarm.name)}</h2><div id="cal-body">…</div>
+      <div class="footer"><span class="spacer"></span><button id="cal-close">${esc(t.close)}</button></div></div></div>`;
+    const close = () => { dlg.innerHTML = ""; this._renderList(); };
+    dlg.querySelector("#cal-close").onclick = close;
+    dlg.querySelector(".backdrop").addEventListener("click", (e) => { if (e.target.classList.contains("backdrop")) close(); });
+    try {
+      const r = await this._hass.callWS({ type: "music_alarm/calendar_check", alarm_id: id });
+      this._alarms = r.alarms;
+      const lang = this._hass.language || "en";
+      dlg.querySelector("#cal-body").innerHTML = `<div class="hint" style="margin-bottom:10px">${esc(t.calHint)}</div>
+        <div class="calcheck">${r.days.map((d) => {
+          const date = new Date(d.date + "T12:00:00").toLocaleDateString(lang, { weekday: "short", day: "2-digit", month: "2-digit" });
+          const verdict = !d.scheduled ? `<span class="badge">${esc(t.calNotScheduled)}</span>`
+            : d.rings ? `<span class="badge ok">${esc(t.calRings)}</span>` : `<span class="badge ring">${esc(t.calSkips)}</span>`;
+          const events = d.events.length ? d.events.map((e) => `<span class="${e === d.match ? "hit" : ""}">${esc(e)}</span>`).join(", ") : `<span class="muted">${esc(t.calNoEvents)}</span>`;
+          return `<div class="calrow"><b>${esc(date)}</b><div>${events}</div>${verdict}</div>`;
+        }).join("")}</div>`;
+    } catch (e) {
+      dlg.querySelector("#cal-body").innerHTML = `<div class="error">${esc(e.message || e)}</div>`;
+    }
   }
 
   // ------------------------------------------------------------ dialog
@@ -441,7 +484,7 @@ class MusicAlarmPanel extends HTMLElement {
     root.getElementById("f-mode")?.addEventListener("change", rerender);
     root.getElementById("delete")?.addEventListener("click", async () => {
       if (!this._confirmDelete) { this._confirmDelete = true; return rerender(); }
-      const s = await this._hass.callWS({ type: "music_alarm/delete", id: a.id });
+      const s = await this._hass.callWS({ type: "music_alarm/delete", alarm_id: a.id });
       this._alarms = s.alarms;
       this._toast(this.t.deleted);
       this._close();
@@ -536,6 +579,12 @@ const STYLE = `
   .badge { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: var(--secondary-background-color); color: var(--secondary-text-color); white-space: nowrap; }
   .badge.ring { background: var(--error-color, #db4437); color: #fff; }
   .badge.warn { background: var(--warning-color, #f4b400); color: #000; }
+  .badge.ok { background: var(--success-color, #43a047); color: #fff; }
+  .rule { font-size: 12px; }
+  .calcheck { display: flex; flex-direction: column; border: 1px solid var(--divider-color); border-radius: 8px; }
+  .calrow { display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--divider-color); font-size: 14px; }
+  .calrow:last-child { border-bottom: 0; }
+  .calrow .hit { color: var(--primary-color); font-weight: 600; }
   .empty { text-align: center; color: var(--secondary-text-color); padding: 48px 16px; border: 1px dashed var(--divider-color); border-radius: 12px; }
   .error { color: var(--error-color, #db4437); margin: 8px 0; }
   .switch { position: relative; width: 42px; height: 24px; flex: none; }
