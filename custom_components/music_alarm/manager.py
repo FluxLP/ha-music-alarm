@@ -39,6 +39,10 @@ _LOGGER = logging.getLogger(__name__)
 BUILTIN_DIR = os.path.join(os.path.dirname(__file__), "sounds")
 
 
+class CalendarUnavailable(Exception):
+    """None of the alarm's calendars is available in Home Assistant."""
+
+
 class AlarmManager:
     """Keeps the alarms, schedules them and rings them."""
 
@@ -59,6 +63,7 @@ class AlarmManager:
         self._unsub_refresh: CALLBACK_TYPE | None = None
         # platform -> (async_add_entities, factory(alarm_id) -> entities)
         self.adders: dict[str, tuple] = {}
+        self._loop_locks: dict[str, asyncio.Lock] = {}
 
     # ------------------------------------------------------------- storage
 
@@ -91,12 +96,15 @@ class AlarmManager:
         for add_entities, factory in self.adders.values():
             add_entities(factory(alarm_id))
         await self.async_reschedule(alarm_id)
+        self.prepare(alarm_id)
         return alarm_id
 
     async def async_update(self, alarm_id: str, data: dict[str, Any], reschedule: bool = True) -> None:
         renamed = "name" in data and data["name"] != self.alarms[alarm_id].get("name")
         self.alarms[alarm_id].update(data)
         await self.async_save()
+        if {"sound", "max_minutes", "media"} & data.keys():
+            self.prepare(alarm_id)
         if renamed:
             self.sync_registry(alarm_id)
         if reschedule:
@@ -237,6 +245,53 @@ class AlarmManager:
                     return path
         return None
 
+    def loop_seconds(self, alarm: dict[str, Any]) -> int:
+        """Length of the looped tone: until the alarm stops itself (max 60 min)."""
+        return min(int(alarm.get("max_minutes") or 30), 60) * 60
+
+    def _loop_cache(self, src: str, seconds: int) -> str:
+        import hashlib
+
+        st = os.stat(src)
+        key = hashlib.sha1(f"{src}|{st.st_mtime}|{st.st_size}|{seconds}".encode()).hexdigest()[:16]
+        folder = self.hass.config.path(".music_alarm_cache")
+        os.makedirs(folder, exist_ok=True)
+        return os.path.join(folder, f"{key}.mp3")
+
+    async def async_looped_file(self, sound: str, seconds: int) -> str | None:
+        """Short tones are turned into one long MP3 so speakers get a single
+        play command – Echo devices react badly to repeat/restart commands."""
+        src = self.resolve_sound_path(sound)
+        if not src:
+            return None
+        out = await self.hass.async_add_executor_job(self._loop_cache, src, seconds)
+        if os.path.isfile(out):
+            return out
+        lock = self._loop_locks.setdefault(out, asyncio.Lock())
+        async with lock:
+            if os.path.isfile(out):
+                return out
+            tmp = out + ".part.mp3"
+            proc = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stream_loop", "-1", "-i", src,
+                "-t", str(seconds), "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", tmp,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            )
+            _, err = await proc.communicate()
+            if proc.returncode != 0:
+                _LOGGER.warning("Could not loop %s: %s", src, err.decode(errors="replace")[-300:])
+                return None
+            await self.hass.async_add_executor_job(os.replace, tmp, out)
+            return out
+
+    def prepare(self, alarm_id: str) -> None:
+        """Build the looped tone in the background (after saving, at start)."""
+        alarm = self.alarms.get(alarm_id)
+        if alarm and not alarm.get("media"):
+            self.hass.async_create_background_task(
+                self.async_looped_file(alarm["sound"], self.loop_seconds(alarm)), f"music_alarm_prepare_{alarm_id}"
+            )
+
     def _media_for(self, alarm: dict[str, Any]) -> tuple[str, str]:
         """(media_content_id, media_content_type) to play."""
         if alarm.get("media"):
@@ -248,20 +303,23 @@ class AlarmManager:
             base = "http://homeassistant.local:8123"
         from urllib.parse import quote
 
-        return f"{base}{SOUND_URL}/{token}?s={quote(alarm['sound'])}", "music"
+        return f"{base}{SOUND_URL}/{token}?s={quote(alarm['sound'])}&loop={self.loop_seconds(alarm)}&f=.mp3", "music"
 
     # ------------------------------------------------------------- calendar
 
     async def _calendar_events(self, alarm: dict[str, Any], day: date) -> list[dict[str, Any]]:
         if not alarm.get("calendars"):
             return []
+        available = [c for c in alarm["calendars"] if (st := self.hass.states.get(c)) and st.state != "unavailable"]
+        if not available:
+            raise CalendarUnavailable(", ".join(alarm["calendars"]))
         start = dt_util.start_of_local_day(day)
         end = start + timedelta(days=1)
         try:
             resp = await self.hass.services.async_call(
                 "calendar",
                 "get_events",
-                {"entity_id": alarm["calendars"], "start_date_time": start, "end_date_time": end},
+                {"entity_id": available, "start_date_time": start, "end_date_time": end},
                 blocking=True,
                 return_response=True,
             )
@@ -302,7 +360,12 @@ class AlarmManager:
         today = dt_util.now().date()
         for offset in range(days):
             day = today + timedelta(days=offset)
-            events = await self._calendar_events(alarm, day) if alarm.get("calendars") else []
+            try:
+                events = await self._calendar_events(alarm, day) if alarm.get("calendars") else []
+            except CalendarUnavailable as err:
+                out.append({"date": day.isoformat(), "weekday": day.weekday(), "scheduled": True, "events": [],
+                            "match": None, "rings": True, "reason": f"Kalender nicht erreichbar: {err}", "unavailable": True})
+                continue
             hit = self._matches(events, alarm.get("keywords", "")) if events else None
             ok, reason = await self._calendar_allows(alarm, day)
             scheduled = not alarm.get("days") or day.weekday() in alarm["days"]
@@ -321,7 +384,12 @@ class AlarmManager:
         mode = alarm.get("calendar_mode")
         if mode not in (MODE_SKIP, MODE_ONLY) or not alarm.get("calendars"):
             return True, None
-        hit = self._matches(await self._calendar_events(alarm, day), alarm.get("keywords", ""))
+        try:
+            events = await self._calendar_events(alarm, day)
+        except CalendarUnavailable as err:
+            # better to ring than to oversleep because a calendar is offline
+            return True, f"Kalender nicht erreichbar: {err}"
+        hit = self._matches(events, alarm.get("keywords", ""))
         if mode == MODE_SKIP and hit:
             return False, f"Kalender: {hit.get('summary', '')}"
         if mode == MODE_ONLY and not hit:
@@ -353,6 +421,8 @@ class AlarmManager:
             if not ok:
                 first_reason = first_reason or f"{day:%d.%m.}: {reason}"
                 continue
+            if reason:  # e.g. calendar unavailable – rings, but say why the rule wasn't applied
+                first_reason = first_reason or reason
             if skip_next:
                 skip_next = False
                 first_reason = first_reason or f"{day:%d.%m.}: einmalig übersprungen"
@@ -444,14 +514,15 @@ class AlarmManager:
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         self.hass.bus.async_fire(EVENT_RINGING, {"alarm_id": alarm_id, "name": alarm["name"], "players": players})
 
-        start_volume = 0.02 if fade else target
+        if not alarm.get("media"):
+            # make sure the long looped file exists before the speakers ask for it
+            await self.async_looped_file(alarm["sound"], self.loop_seconds(alarm))
+        start_volume = min(0.1, target) if fade else target
         for p in players:
             await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": start_volume})
             await self._call("media_player", "play_media", {
                 "entity_id": p, "media_content_id": media_id, "media_content_type": media_type,
             })
-            if not alarm.get("media"):  # short tones repeat until stopped
-                await self._call("media_player", "repeat_set", {"entity_id": p, "repeat": "one"})
 
         if fade and players:
             self._fade_tasks[alarm_id] = self.hass.async_create_task(
@@ -472,7 +543,8 @@ class AlarmManager:
             )
 
     async def _fade(self, alarm_id: str, players: list[str], start: float, target: float, seconds: int) -> None:
-        steps = max(1, min(30, seconds // 2))
+        # at most one volume step every 10 s – cloud speakers (Echo) rate-limit commands
+        steps = max(1, min(12, seconds // 10))
         try:
             for i in range(1, steps + 1):
                 await asyncio.sleep(seconds / steps)
@@ -492,8 +564,6 @@ class AlarmManager:
             unsub()
         for p in alarm.get("players") or []:
             await self._call("media_player", "media_stop", {"entity_id": p})
-            if not alarm.get("media"):
-                await self._call("media_player", "repeat_set", {"entity_id": p, "repeat": "off"})
         for p, vol in (self._saved_volume.pop(alarm_id, {}) or {}).items():
             await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": vol})
         self.ringing[alarm_id] = False

@@ -48,7 +48,13 @@ class SoundView(HomeAssistantView):
         entries = hass.config_entries.async_loaded_entries(DOMAIN)
         if not entries:
             return web.Response(status=404)
-        path = entries[0].runtime_data.resolve_sound_path(request.query.get("s", ""))
+        manager = entries[0].runtime_data
+        sound = request.query.get("s", "")
+        loop = request.query.get("loop", "")
+        if loop.isdigit() and 0 < int(loop) <= 3600:
+            path = await manager.async_looped_file(sound, int(loop))
+        else:
+            path = manager.resolve_sound_path(sound)
         if not path:
             return web.Response(status=404)
         ctype = mimetypes.guess_type(path)[0] or "audio/ogg"
@@ -119,6 +125,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -
     # bring device names and entity ids of existing alarms in line with their names
     for alarm_id in list(manager.alarms):
         manager.sync_registry(alarm_id)
+        manager.prepare(alarm_id)
     _register_panel(hass)
     return True
 

@@ -23,6 +23,7 @@ const TEXT = {
     enabled: "Aktiv", save: "Speichern", cancel: "Abbrechen", delete: "Löschen", confirmDelete: "Wirklich löschen?",
     needSpeaker: "Bitte mindestens einen Lautsprecher wählen.", needName: "Bitte einen Namen eingeben.",
     advanced: "Weitere Einstellungen", saved: "Gespeichert", deleted: "Gelöscht",
+    notMA: "Nicht über Music Assistant – für zuverlässiges Wecken lieber den Music-Assistant-Player wählen", calUnavailable: "Kalender nicht erreichbar",
     calCheck: "Kalender prüfen", calRule: "Kalender", ruleSkip: "nicht klingeln bei", ruleOnly: "nur klingeln bei", anyEvent: "jedem Termin",
     calTitle: "Kalender der nächsten Tage", calNoEvents: "keine Termine", calRings: "klingelt", calSkips: "klingelt nicht", calNotScheduled: "kein Wecktag",
     calHint: "Hier stehen die Termine, die Home Assistant aus den gewählten Kalendern sieht. Fehlt ein Termin, liegt er in einem Kalender, den Home Assistant nicht kennt – oder Home Assistant hat ihn noch nicht abgeholt (Google: alle 15 Minuten).",
@@ -50,6 +51,7 @@ const TEXT = {
     enabled: "Enabled", save: "Save", cancel: "Cancel", delete: "Delete", confirmDelete: "Really delete?",
     needSpeaker: "Please pick at least one speaker.", needName: "Please enter a name.",
     advanced: "More settings", saved: "Saved", deleted: "Deleted",
+    notMA: "Not a Music Assistant player – pick the Music Assistant player for reliable alarms", calUnavailable: "Calendar unavailable",
     calCheck: "Check calendar", calRule: "Calendar", ruleSkip: "don't ring on", ruleOnly: "only ring on", anyEvent: "any event",
     calTitle: "Calendar for the coming days", calNoEvents: "no events", calRings: "rings", calSkips: "doesn't ring", calNotScheduled: "not an alarm day",
     calHint: "These are the events Home Assistant sees in the selected calendars. If one is missing, it is in a calendar Home Assistant doesn't know – or Home Assistant hasn't fetched it yet (Google: every 15 minutes).",
@@ -60,6 +62,9 @@ const TEXT = {
     dayNames: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
   },
 };
+
+const PLATFORMS = { music_assistant: "Music Assistant", alexa_media: "Alexa Media", apple_tv: "Apple TV / HomePod", cast: "Chromecast",
+  sonos: "Sonos", squeezebox: "Squeezebox", dlna_dmr: "DLNA", webostv: "LG TV", samsungtv: "Samsung TV", spotify: "Spotify" };
 
 const ICON = {
   play: "M8 5v14l11-7z",
@@ -152,6 +157,7 @@ class MusicAlarmPanel extends HTMLElement {
         id: e,
         name: this._hass.states[e].attributes.friendly_name || e,
         ma: reg[e]?.platform === "music_assistant",
+        platform: reg[e]?.platform || "",
         group: (this._hass.states[e].attributes.group_members || []).length > 1,
       }))
       .sort((a, b) => Number(b.ma) - Number(a.ma) || Number(b.group) - Number(a.group) || a.name.localeCompare(b.name));
@@ -308,7 +314,8 @@ class MusicAlarmPanel extends HTMLElement {
           const date = new Date(d.date + "T12:00:00").toLocaleDateString(lang, { weekday: "short", day: "2-digit", month: "2-digit" });
           const verdict = !d.scheduled ? `<span class="badge">${esc(t.calNotScheduled)}</span>`
             : d.rings ? `<span class="badge ok">${esc(t.calRings)}</span>` : `<span class="badge ring">${esc(t.calSkips)}</span>`;
-          const events = d.events.length ? d.events.map((e) => `<span class="${e === d.match ? "hit" : ""}">${esc(e)}</span>`).join(", ") : `<span class="muted">${esc(t.calNoEvents)}</span>`;
+          const events = d.unavailable ? `<span class="warntext">${esc(t.calUnavailable)}</span>`
+            : d.events.length ? d.events.map((e) => `<span class="${e === d.match ? "hit" : ""}">${esc(e)}</span>`).join(", ") : `<span class="muted">${esc(t.calNoEvents)}</span>`;
           return `<div class="calrow"><b>${esc(date)}</b><div>${events}</div>${verdict}</div>`;
         }).join("")}</div>`;
     } catch (e) {
@@ -363,7 +370,8 @@ class MusicAlarmPanel extends HTMLElement {
         <div class="filterrow"><input id="f-spk-search" placeholder="${esc(t.search)}" value="${esc(this._filter.speakers)}">
           ${hasMA ? `<label class="check"><input type="checkbox" id="f-onlyma" ${this._filter.onlyMA ? "checked" : ""}> ${esc(t.onlyMA)}</label>` : ""}</div>
         <div class="pick">${speakers.length ? speakers.map((s) => `<label class="opt"><input type="checkbox" data-player="${esc(s.id)}" ${a.players.includes(s.id) ? "checked" : ""}>
-          <span>${esc(s.name)}${s.group ? ` <span class="badge">${this.t === TEXT.de ? "Gruppe" : "Group"}</span>` : ""}</span><small>${esc(s.id)}</small></label>`).join("") : `<div class="hint">${esc(t.noSpeakers)}</div>`}</div>
+          <span>${esc(s.name)}${s.group ? ` <span class="badge">${this.t === TEXT.de ? "Gruppe" : "Group"}</span>` : ""}</span><small>${esc(PLATFORMS[s.platform] || s.platform)} · ${esc(s.id)}</small></label>`).join("") : `<div class="hint">${esc(t.noSpeakers)}</div>`}</div>
+        ${(() => { const bad = this._speakers().filter((s) => a.players.includes(s.id) && !s.ma); return bad.length && hasMA ? `<div class="warnbox">${esc(t.notMA)}: ${esc(bad.map((s) => s.name).join(", "))}</div>` : ""; })()}
         <div class="hint">${esc(t.groupHint)}</div>
       </div>
 
@@ -585,6 +593,8 @@ const STYLE = `
   .calrow { display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--divider-color); font-size: 14px; }
   .calrow:last-child { border-bottom: 0; }
   .calrow .hit { color: var(--primary-color); font-weight: 600; }
+  .warnbox { font-size: 13px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warning-color, #f4b400) 18%, transparent); }
+  .warntext { color: var(--warning-color, #f4b400); }
   .empty { text-align: center; color: var(--secondary-text-color); padding: 48px 16px; border: 1px dashed var(--divider-color); border-radius: 12px; }
   .error { color: var(--error-color, #db4437); margin: 8px 0; }
   .switch { position: relative; width: 42px; height: 24px; flex: none; }
