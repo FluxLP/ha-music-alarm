@@ -56,7 +56,7 @@ def _alarm_schema(sounds: dict[str, str], alarm: dict[str, Any]) -> vol.Schema:
             sel.SelectSelectorConfig(options=WEEKDAYS, multiple=True, mode=sel.SelectSelectorMode.LIST, translation_key="weekday")
         ),
         vol.Required("players", default=alarm["players"]): sel.EntitySelector(
-            sel.EntitySelectorConfig(domain="media_player", multiple=True)
+            sel.EntitySelectorConfig(domain=["media_player", "assist_satellite"], multiple=True)
         ),
         vol.Required("sound", default=alarm["sound"]): sel.SelectSelector(
             sel.SelectSelectorConfig(options=sound_options, mode=sel.SelectSelectorMode.DROPDOWN)

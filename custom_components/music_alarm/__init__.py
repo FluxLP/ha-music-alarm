@@ -19,7 +19,7 @@ from pathlib import Path
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 
-from . import websocket
+from . import voice, websocket
 from .const import DOMAIN, PANEL_COMPONENT, PANEL_STATIC_URL, PANEL_URL_PATH, PLATFORMS, SOUND_URL, VERSION
 from .manager import AlarmManager
 
@@ -83,6 +83,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data["music_alarm_token"] = secrets.token_urlsafe(24)
     hass.http.register_view(SoundView())
     websocket.async_register(hass)
+    voice.async_register_intents(hass)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(PANEL_STATIC_URL, str(Path(__file__).parent / "frontend"), False)]
     )
@@ -127,6 +128,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -
         manager.sync_registry(alarm_id)
         manager.prepare(alarm_id)
     _register_panel(hass)
+    # voice commands ("Wecker aus", "snooze") for every Assist satellite
+    hass.async_create_background_task(voice.async_install_sentences(hass), "music_alarm_sentences")
     return True
 
 
@@ -152,6 +155,7 @@ def _register_panel(hass: HomeAssistant) -> None:
 
 async def async_remove_entry(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -> None:
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
+    await voice.async_remove_sentences(hass)
 
 
 async def _async_reload(hass: HomeAssistant, entry: MusicAlarmConfigEntry) -> None:

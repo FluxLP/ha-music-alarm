@@ -12,7 +12,8 @@ const TEXT = {
     stop: "Stopp", snooze: "Snooze", ringing: "Klingelt", snoozedUntil: "Snooze bis", once: "einmalig",
     name: "Name", time: "Uhrzeit", days: "Wochentage", weekdays: "Mo–Fr", weekend: "Wochenende", daily: "Täglich",
     onceHint: "Keine Wochentage gewählt: Der Wecker klingelt einmal und schaltet sich dann aus.",
-    speakers: "Lautsprecher", onlyMA: "Nur Music Assistant", search: "Suchen…", noSpeakers: "Keine Lautsprecher gefunden.",
+    speakers: "Lautsprecher", onlyMA: "Nur Music Assistant", satellite: "Sprachassistent",
+    satHint: "Sprachassistenten verstehen beim Klingeln „Wecker aus“, „Schlummern“ oder „Schlummern für 5 Minuten“.", search: "Suchen…", noSpeakers: "Keine Lautsprecher gefunden.",
     groupHint: "Mehrere Räume gleichzeitig: am besten eine Music-Assistant-Gruppe wählen, dann laufen sie synchron.",
     sound: "Weckton", preview: "Antippen zum Anhören (auf diesem Gerät)", music: "Statt Ton: Musik aus Music Assistant",
     musicHint: "z. B. library://playlist/12, eine Tidal-/Spotify-URL oder ein Radiosender. Leer = Weckton.",
@@ -40,7 +41,8 @@ const TEXT = {
     stop: "Stop", snooze: "Snooze", ringing: "Ringing", snoozedUntil: "Snoozed until", once: "once",
     name: "Name", time: "Time", days: "Weekdays", weekdays: "Mon–Fri", weekend: "Weekend", daily: "Daily",
     onceHint: "No weekdays selected: the alarm rings once and then turns itself off.",
-    speakers: "Speakers", onlyMA: "Music Assistant only", search: "Search…", noSpeakers: "No speakers found.",
+    speakers: "Speakers", onlyMA: "Music Assistant only", satellite: "Voice assistant",
+    satHint: "While ringing, voice assistants understand “stop the alarm”, “snooze” or “snooze for 5 minutes”.", search: "Search…", noSpeakers: "No speakers found.",
     groupHint: "Several rooms at once: pick a Music Assistant group so they play in sync.",
     sound: "Alarm sound", preview: "Tap to listen (on this device)", music: "Instead of a tone: music from Music Assistant",
     musicHint: "e.g. library://playlist/12, a Tidal/Spotify URL or a radio station. Empty = alarm sound.",
@@ -152,15 +154,16 @@ class MusicAlarmPanel extends HTMLElement {
   _speakers() {
     const reg = this._hass.entities || {};
     return Object.keys(this._hass.states)
-      .filter((e) => e.startsWith("media_player."))
+      .filter((e) => e.startsWith("media_player.") || e.startsWith("assist_satellite."))
       .map((e) => ({
         id: e,
         name: this._hass.states[e].attributes.friendly_name || e,
         ma: reg[e]?.platform === "music_assistant",
+        sat: e.startsWith("assist_satellite."),
         platform: reg[e]?.platform || "",
         group: (this._hass.states[e].attributes.group_members || []).length > 1,
       }))
-      .sort((a, b) => Number(b.ma) - Number(a.ma) || Number(b.group) - Number(a.group) || a.name.localeCompare(b.name));
+      .sort((a, b) => Number(b.ma) - Number(a.ma) || Number(b.sat) - Number(a.sat) || Number(b.group) - Number(a.group) || a.name.localeCompare(b.name));
   }
 
   _calendars() {
@@ -348,7 +351,7 @@ class MusicAlarmPanel extends HTMLElement {
   _renderDialog() {
     const t = this.t, a = this._edit;
     const speakers = this._speakers().filter((s) =>
-      (!this._filter.onlyMA || s.ma || a.players.includes(s.id)) &&
+      (!this._filter.onlyMA || s.ma || s.sat || a.players.includes(s.id)) &&
       (!this._filter.speakers || s.name.toLowerCase().includes(this._filter.speakers.toLowerCase())));
     const calendars = this._calendars();
     const hasMA = this._speakers().some((s) => s.ma);
@@ -370,9 +373,10 @@ class MusicAlarmPanel extends HTMLElement {
         <div class="filterrow"><input id="f-spk-search" placeholder="${esc(t.search)}" value="${esc(this._filter.speakers)}">
           ${hasMA ? `<label class="check"><input type="checkbox" id="f-onlyma" ${this._filter.onlyMA ? "checked" : ""}> ${esc(t.onlyMA)}</label>` : ""}</div>
         <div class="pick">${speakers.length ? speakers.map((s) => `<label class="opt"><input type="checkbox" data-player="${esc(s.id)}" ${a.players.includes(s.id) ? "checked" : ""}>
-          <span>${esc(s.name)}${s.group ? ` <span class="badge">${this.t === TEXT.de ? "Gruppe" : "Group"}</span>` : ""}</span><small>${esc(PLATFORMS[s.platform] || s.platform)} · ${esc(s.id)}</small></label>`).join("") : `<div class="hint">${esc(t.noSpeakers)}</div>`}</div>
-        ${(() => { const bad = this._speakers().filter((s) => a.players.includes(s.id) && !s.ma); return bad.length && hasMA ? `<div class="warnbox">${esc(t.notMA)}: ${esc(bad.map((s) => s.name).join(", "))}</div>` : ""; })()}
+          <span>${esc(s.name)}${s.group ? ` <span class="badge">${this.t === TEXT.de ? "Gruppe" : "Group"}</span>` : ""}${s.sat ? ` <span class="badge">${esc(t.satellite)}</span>` : ""}</span><small>${esc(PLATFORMS[s.platform] || s.platform)} · ${esc(s.id)}</small></label>`).join("") : `<div class="hint">${esc(t.noSpeakers)}</div>`}</div>
+        ${(() => { const bad = this._speakers().filter((s) => a.players.includes(s.id) && !s.ma && !s.sat); return bad.length && hasMA ? `<div class="warnbox">${esc(t.notMA)}: ${esc(bad.map((s) => s.name).join(", "))}</div>` : ""; })()}
         <div class="hint">${esc(t.groupHint)}</div>
+        ${this._speakers().some((s) => s.sat) ? `<div class="hint">${esc(t.satHint)}</div>` : ""}
       </div>
 
       <div class="field"><span>${esc(t.sound)}</span>

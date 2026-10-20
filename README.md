@@ -7,6 +7,12 @@ with calendar rules, snooze, fade-in and buttons for automations and Siri.
 
 - **Any number of alarms** – time, weekdays (or one-time), name
 - **Speakers**: any Music Assistant player or player group (groups play in sync)
+- **Voice satellites** (Assist) can ring as well – ESPHome/Voice PE/EchoMuse
+  satellites through their own speaker, others (e.g. a tablet) by repeating an
+  announcement
+- **Voice commands** out of the box on every satellite: *"Wecker aus"*,
+  *"Schlummern"*, *"Schlummern für 5 Minuten"*, *"Ich bin wach"* – or in English
+  *"stop the alarm"*, *"snooze"*, *"snooze for 5 minutes"* (see below)
 - **Sound**: 23 built-in alarm tones, your own files, or any music Music Assistant
   can play (playlist, radio station, Tidal/Spotify link …)
 - **Fade-in**, volume per alarm, previous volume is restored afterwards
@@ -60,6 +66,23 @@ automation:
     actions:
       - action: music_alarm.snooze
 ```
+
+## Voice commands
+
+When the integration is set up it writes
+`custom_sentences/de/music_alarm.yaml` and `custom_sentences/en/music_alarm.yaml`
+to your configuration folder and reloads Assist. Afterwards every voice
+satellite understands, while an alarm rings:
+
+| German | English | Does |
+|---|---|---|
+| Wecker aus · Stopp den Wecker · Schalte den Wecker aus · Ich bin wach | Stop the alarm · Turn off the alarm · I'm awake | stops all ringing or snoozed alarms |
+| Schlummern · Wecker snoozen · Lass mich noch schlafen | Snooze · Snooze the alarm · Let me sleep | snoozes for the alarm's snooze time |
+| Schlummern für 5 Minuten · Noch 10 Minuten | Snooze for 5 minutes · 10 more minutes | snoozes for that long |
+
+The files are refreshed on updates; a file you edited yourself (first line
+changed) is left alone. Add your own phrases in a separate file in the same
+folder. Removing the integration removes the files again.
 
 ## Stop the alarm with Siri
 

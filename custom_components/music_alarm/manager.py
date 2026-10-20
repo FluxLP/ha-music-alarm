@@ -60,6 +60,7 @@ class AlarmManager:
         self._stop_timers: dict[str, CALLBACK_TYPE] = {}
         self._fade_tasks: dict[str, asyncio.Task] = {}
         self._saved_volume: dict[str, dict[str, float]] = {}
+        self._announce_tasks: dict[str, list[asyncio.Task]] = {}
         self._unsub_refresh: CALLBACK_TYPE | None = None
         # platform -> (async_add_entities, factory(alarm_id) -> entities)
         self.adders: dict[str, tuple] = {}
@@ -301,9 +302,13 @@ class AlarmManager:
                 self.async_looped_file(alarm["sound"], self.loop_seconds(alarm)), f"music_alarm_prepare_{alarm_id}"
             )
 
-    def _media_for(self, alarm: dict[str, Any]) -> tuple[str, str]:
-        """(media_content_id, media_content_type) to play."""
-        if alarm.get("media"):
+    def _media_for(self, alarm: dict[str, Any], looped: bool = True) -> tuple[str, str]:
+        """(media_content_id, media_content_type) to play.
+
+        looped=False gives a 30-second MP3 of the tone – for voice satellites
+        that can only announce: they play it again until the alarm is stopped.
+        """
+        if alarm.get("media") and looped:
             return alarm["media"], "music"
         token = self.hass.data.get("music_alarm_token", "")
         try:
@@ -312,7 +317,38 @@ class AlarmManager:
             base = "http://homeassistant.local:8123"
         from urllib.parse import quote
 
-        return f"{base}{SOUND_URL}/{token}?s={quote(alarm['sound'])}&loop={self.loop_seconds(alarm)}&f=.mp3", "music"
+        seconds = self.loop_seconds(alarm) if looped else 30
+        return f"{base}{SOUND_URL}/{token}?s={quote(alarm['sound'])}&loop={seconds}&f=.mp3", "music"
+
+    def resolve_players(self, players: list[str]) -> tuple[list[str], list[str]]:
+        """Split an alarm's speakers into media players and announce-only satellites.
+
+        Voice satellites (assist_satellite.*) that have a media player on the
+        same device – ESPHome satellites, EchoMuse, Voice PE – ring through that
+        player, so volume, fade-in and stop work like on any speaker. Satellites
+        without one (e.g. a tablet) can only announce.
+        """
+        from homeassistant.helpers import entity_registry as er
+
+        ent_reg = er.async_get(self.hass)
+        media: list[str] = []
+        announce: list[str] = []
+        for p in players:
+            if not p.startswith("assist_satellite."):
+                media.append(p)
+                continue
+            entry = ent_reg.async_get(p)
+            player = None
+            if entry and entry.device_id:
+                player = next((
+                    e.entity_id for e in er.async_entries_for_device(ent_reg, entry.device_id)
+                    if e.domain == "media_player" and not e.disabled_by
+                ), None)
+            if player:
+                media.append(player)
+            else:
+                announce.append(p)
+        return list(dict.fromkeys(media)), announce
 
     # ------------------------------------------------------------- calendar
 
@@ -506,9 +542,10 @@ class AlarmManager:
 
     async def async_ring(self, alarm_id: str) -> None:
         alarm = self.alarms[alarm_id]
-        players = alarm.get("players") or []
-        if not players:
+        speakers = alarm.get("players") or []
+        if not speakers:
             _LOGGER.warning("Alarm %s has no speakers", alarm["name"])
+        players, satellites = self.resolve_players(speakers)
         media_id, media_type = self._media_for(alarm)
         target = alarm["volume"] / 100
         fade = int(alarm.get("fade_in") or 0)
@@ -521,7 +558,7 @@ class AlarmManager:
         }
         self.ringing[alarm_id] = True
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
-        self.hass.bus.async_fire(EVENT_RINGING, {"alarm_id": alarm_id, "name": alarm["name"], "players": players})
+        self.hass.bus.async_fire(EVENT_RINGING, {"alarm_id": alarm_id, "name": alarm["name"], "players": speakers})
 
         if not alarm.get("media"):
             # make sure the long looped file exists before the speakers ask for it
@@ -532,6 +569,13 @@ class AlarmManager:
             await self._call("media_player", "play_media", {
                 "entity_id": p, "media_content_id": media_id, "media_content_type": media_type,
             })
+
+        if satellites:
+            await self.async_looped_file(alarm["sound"], 30)
+            tone, _ = self._media_for(alarm, looped=False)
+            self._announce_tasks[alarm_id] = [
+                self.hass.async_create_task(self._announce_loop(alarm_id, sat, tone)) for sat in satellites
+            ]
 
         if fade and players:
             self._fade_tasks[alarm_id] = self.hass.async_create_task(
@@ -550,6 +594,26 @@ class AlarmManager:
             self._stop_timers[alarm_id] = async_track_point_in_time(
                 self.hass, _timeout, dt_util.now() + timedelta(minutes=max_minutes)
             )
+
+    async def _announce_loop(self, alarm_id: str, satellite: str, media_id: str) -> None:
+        """Repeat the tone on a satellite that can only announce, until stopped."""
+        import time as _time
+
+        try:
+            while self.ringing.get(alarm_id):
+                started = _time.monotonic()
+                try:
+                    await self.hass.services.async_call(
+                        "assist_satellite", "announce",
+                        {"entity_id": satellite, "media_id": media_id, "preannounce": False},
+                        blocking=True,
+                    )
+                except Exception as err:
+                    _LOGGER.warning("Announcing the alarm on %s failed: %s", satellite, err)
+                if _time.monotonic() - started < 3:
+                    await asyncio.sleep(3)  # failed or very short – don't hammer the satellite
+        except asyncio.CancelledError:
+            pass
 
     async def _fade(self, alarm_id: str, players: list[str], start: float, target: float, seconds: int) -> None:
         # at most one volume step every 10 s – cloud speakers (Echo) rate-limit commands
@@ -571,7 +635,10 @@ class AlarmManager:
             task.cancel()
         if unsub := self._stop_timers.pop(alarm_id, None):
             unsub()
-        for p in alarm.get("players") or []:
+        for task in self._announce_tasks.pop(alarm_id, []):
+            task.cancel()
+        players, _ = self.resolve_players(alarm.get("players") or [])
+        for p in players:
             await self._call("media_player", "media_stop", {"entity_id": p})
         for p, vol in (self._saved_volume.pop(alarm_id, {}) or {}).items():
             await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": vol})
