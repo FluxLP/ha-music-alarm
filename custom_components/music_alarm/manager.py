@@ -393,7 +393,11 @@ class AlarmManager:
     def _matches(cls, events: list[dict[str, Any]], keywords: str) -> dict[str, Any] | None:
         words = [cls._norm(w) for w in (keywords or "").split(",") if cls._norm(w)]
         for ev in events:
-            text = cls._norm(f"{ev.get('summary', '')} {ev.get('description', '')}")
+            # Match the event title only, not the description. Holiday-calendar
+            # entries (e.g. "St. Martin") carry boilerplate descriptions that
+            # happen to contain words like "Feiertag" ("… ist kein Feiertag …"),
+            # which would otherwise skip alarms on a normal working day.
+            text = cls._norm(ev.get("summary", ""))
             if not words or any(w in text for w in words):
                 return ev
         return None
