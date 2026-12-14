@@ -42,6 +42,9 @@ DEFAULT_ALARM = {
     "keywords": "",
     "calendar_mode": MODE_OFF,
     "skip_next": False,
+    # the single date (ISO "YYYY-MM-DD") a pending skip applies to; keeps a
+    # skip from lingering past its day and later swallowing a wrong occurrence
+    "skip_next_date": None,
 }
 
 EVENT_RINGING = "music_alarm_ringing"
