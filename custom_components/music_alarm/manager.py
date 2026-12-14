@@ -72,6 +72,13 @@ class AlarmManager:
         data = await self._store.async_load() or {}
         for alarm in data.get("alarms", []):
             self.alarms[alarm["id"]] = {**DEFAULT_ALARM, **alarm}
+        # migrate a legacy boolean skip (no date) to a dated one, so it still
+        # skips exactly the next ring once instead of lingering indefinitely
+        for alarm in self.alarms.values():
+            if alarm.get("skip_next") and not alarm.get("skip_next_date"):
+                when, _ = await self._compute_next(alarm, ignore_skip=True)
+                alarm["skip_next_date"] = when.date().isoformat() if when else None
+                alarm["skip_next"] = bool(alarm["skip_next_date"])
         # re-evaluate calendars regularly (events get added/removed)
         self._unsub_refresh = async_track_time_interval(
             self.hass, self._async_periodic, timedelta(minutes=15)
@@ -451,13 +458,28 @@ class AlarmManager:
         h, m = (int(x) for x in alarm["time"].split(":")[:2])
         return dt_util.as_local(datetime.combine(day, time(h, m), tzinfo=dt_util.get_default_time_zone()))
 
-    async def _compute_next(self, alarm: dict[str, Any]) -> tuple[datetime | None, str | None]:
+    def _pending_skip_date(self, alarm: dict[str, Any]) -> str | None:
+        """The day a pending skip applies to, or None once it is in the past.
+
+        A skip is tied to one concrete date. Anything earlier than today is
+        stale and ignored, so a skip can never linger and swallow a later day.
+        """
+        if not alarm.get("skip_next"):
+            return None
+        date = alarm.get("skip_next_date")
+        if not date or date < dt_util.now().date().isoformat():
+            return None
+        return date
+
+    async def _compute_next(
+        self, alarm: dict[str, Any], ignore_skip: bool = False
+    ) -> tuple[datetime | None, str | None]:
         """Next time the alarm really rings, and why earlier days are skipped."""
         if not alarm.get("enabled"):
             return None, None
         now = dt_util.now()
         days = alarm.get("days") or []
-        skip_next = alarm.get("skip_next")
+        skip_date = None if ignore_skip else self._pending_skip_date(alarm)
         first_reason = None
         for offset in range(int(self.options.get(CONF_LOOKAHEAD, DEFAULT_LOOKAHEAD)) + 1):
             day = (now + timedelta(days=offset)).date()
@@ -472,8 +494,8 @@ class AlarmManager:
                 continue
             if reason:  # e.g. calendar unavailable – rings, but say why the rule wasn't applied
                 first_reason = first_reason or reason
-            if skip_next:
-                skip_next = False
+            if skip_date and day.isoformat() == skip_date:
+                # only the one stored day is skipped – never a later occurrence
                 first_reason = first_reason or f"{day:%d.%m.}: einmalig übersprungen"
                 continue
             return when, first_reason
@@ -485,6 +507,14 @@ class AlarmManager:
         alarm = self.alarms.get(alarm_id)
         if not alarm:
             return
+        # drop a skip whose day has passed, so the flag never lingers
+        if alarm.get("skip_next") and not self._pending_skip_date(alarm):
+            await self.async_update(
+                alarm_id, {"skip_next": False, "skip_next_date": None}, reschedule=False
+            )
+            alarm = self.alarms.get(alarm_id)
+            if not alarm:
+                return
         when, reason = await self._compute_next(alarm)
         snooze = self.snoozed_until.get(alarm_id)
         self.next_ring[alarm_id] = when
@@ -518,9 +548,9 @@ class AlarmManager:
         snoozed = self.snoozed_until.get(alarm_id)
         if snoozed and abs((snoozed - target).total_seconds()) < 1:
             self.snoozed_until[alarm_id] = None
-        elif alarm.get("skip_next"):
-            # the skip was used for this occurrence
-            await self.async_update(alarm_id, {"skip_next": False})
+        elif alarm.get("skip_next") and alarm.get("skip_next_date") == target.date().isoformat():
+            # the skip was for exactly this occurrence – use it and clear it
+            await self.async_update(alarm_id, {"skip_next": False, "skip_next_date": None})
             self.hass.bus.async_fire(EVENT_SKIPPED, {"alarm_id": alarm_id, "name": alarm["name"]})
             return
         else:
@@ -676,7 +706,19 @@ class AlarmManager:
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     async def async_skip_next(self, alarm_id: str, skip: bool = True) -> None:
-        await self.async_update(alarm_id, {"skip_next": skip})
+        alarm = self.alarms.get(alarm_id)
+        if not alarm:
+            return
+        if skip:
+            # pin the skip to the date the alarm would ring next, so it applies
+            # to that one day only and expires on its own afterwards
+            when, _ = await self._compute_next(alarm, ignore_skip=True)
+            date = when.date().isoformat() if when else None
+            await self.async_update(
+                alarm_id, {"skip_next": bool(date), "skip_next_date": date}
+            )
+        else:
+            await self.async_update(alarm_id, {"skip_next": False, "skip_next_date": None})
 
     def any_ringing(self) -> bool:
         return any(self.ringing.values())
