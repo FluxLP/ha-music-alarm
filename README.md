@@ -15,7 +15,12 @@ with calendar rules, snooze, fade-in and buttons for automations and Siri.
   *"stop the alarm"*, *"snooze"*, *"snooze for 5 minutes"* (see below)
 - **Sound**: 23 built-in alarm tones, your own files, or any music Music Assistant
   can play (playlist, radio station, Tidal/Spotify link …)
-- **Fade-in**, volume per alarm, previous volume is restored afterwards
+- **Volume ramp**: from 0 up to the alarm volume over N seconds; previous volume is restored afterwards
+- **Your queue survives the alarm**: what was queued on a Music Assistant player (e.g. an
+  audiobook) is put back afterwards – playing again if it was playing, otherwise paused at
+  the same position; an empty queue stays empty
+- **Alarm groups**: switch all alarms of a group on/off at once (one switch entity per
+  group), optionally with calendar rules for the whole group; collapsible in the panel
 - **Snooze**, automatic stop after N minutes, **skip the next ring once**
 - **Calendar rules** per alarm: *don't ring on days with a matching event* or
   *only ring on days with a matching event* – e.g. "skip whenever my calendar
