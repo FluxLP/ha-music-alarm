@@ -33,6 +33,14 @@ const TEXT = {
     maLibrary: "Deine Playlists und Radiosender", maNone: "Nichts gefunden.", maOff: "Music Assistant ist in Home Assistant nicht eingerichtet.",
     maManual: "Link von Hand eingeben", maSelected: "Ausgewählt", types: { playlist: "Playlist", radio: "Radio", album: "Album", track: "Song", artist: "Interpret" },
     dayNames: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+    ramp: "Lautstärke-Rampe (Sekunden)", rampHint: "Wird in dieser Zeit von 0 bis zur gewählten Lautstärke lauter. 0 = sofort volle Lautstärke.",
+    addGroup: "Neue Gruppe", editGroup: "Gruppe bearbeiten", groupLabel: "Gruppe", noGroup: "Keine Gruppe", ungrouped: "Ohne Gruppe",
+    groupOff: "Gruppe aus", groupMembers: "Wecker in dieser Gruppe", groupNoAlarms: "Noch keine Wecker angelegt.",
+    groupOverride: "Terminregeln für alle Wecker dieser Gruppe festlegen",
+    groupOverrideHint: "Die Kalender-Regel der Gruppe ersetzt die Regeln der einzelnen Wecker.",
+    groupRulesFrom: "Die Terminregeln kommen aus der Gruppe", groupHasAlarms: "Wecker", groupDeleteHint: "Die Wecker bleiben erhalten, nur die Gruppe wird gelöscht.",
+    groupSwitchHint: "Schaltet alle Wecker der Gruppe gemeinsam ein oder aus. Die Schalter der einzelnen Wecker bleiben dabei erhalten.",
+    collapse: "Einklappen", expand: "Ausklappen", deleteAgain: "Nochmal tippen zum Löschen",
   },
   en: {
     title: "Alarms", add: "New alarm", edit: "Edit alarm", none: "No alarms yet – create the first one.",
@@ -62,6 +70,14 @@ const TEXT = {
     maLibrary: "Your playlists and radio stations", maNone: "Nothing found.", maOff: "Music Assistant is not set up in Home Assistant.",
     maManual: "Enter a link manually", maSelected: "Selected", types: { playlist: "Playlist", radio: "Radio", album: "Album", track: "Song", artist: "Artist" },
     dayNames: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    ramp: "Volume ramp (seconds)", rampHint: "Gets louder from 0 to the chosen volume over this time. 0 = full volume right away.",
+    addGroup: "New group", editGroup: "Edit group", groupLabel: "Group", noGroup: "No group", ungrouped: "Not grouped",
+    groupOff: "group off", groupMembers: "Alarms in this group", groupNoAlarms: "No alarms yet.",
+    groupOverride: "Set the calendar rules for all alarms of this group",
+    groupOverrideHint: "The group's calendar rule replaces the rules of its alarms.",
+    groupRulesFrom: "Calendar rules come from the group", groupHasAlarms: "alarms", groupDeleteHint: "The alarms are kept, only the group is deleted.",
+    groupSwitchHint: "Turns all alarms of the group on or off together. Each alarm keeps its own switch.",
+    collapse: "Collapse", expand: "Expand", deleteAgain: "Tap again to delete",
   },
 };
 
@@ -71,20 +87,29 @@ const PLATFORMS = { music_assistant: "Music Assistant", alexa_media: "Alexa Medi
 const ICON = {
   play: "M8 5v14l11-7z",
   stop: "M6 6h12v12H6z",
+  edit: "M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.84 1.83 3.75 3.75zM3 17.25V21h3.75L17.81 9.93l-3.75-3.75z",
+  // arc jumping over the middle (hollow = skipped) day
+  skip: `<path fill="currentColor" d="M2.4 12.6C4.5 5.3 13.3 3.1 18.7 7.6L16.2 9.7C12 6.4 6.4 7.9 4.8 13.3z"/><path fill="currentColor" d="M21.5 4.5v7.5H14z"/><path fill="currentColor" fill-rule="evenodd" d="M3.6 15h2.8A1.6 1.6 0 0 1 8 16.6v2.8A1.6 1.6 0 0 1 6.4 21H3.6A1.6 1.6 0 0 1 2 19.4v-2.8A1.6 1.6 0 0 1 3.6 15zM10.6 15h2.8a1.6 1.6 0 0 1 1.6 1.6v2.8a1.6 1.6 0 0 1-1.6 1.6h-2.8A1.6 1.6 0 0 1 9 19.4v-2.8a1.6 1.6 0 0 1 1.6-1.6zM11 17h2v2h-2zM17.6 15h2.8a1.6 1.6 0 0 1 1.6 1.6v2.8a1.6 1.6 0 0 1-1.6 1.6h-2.8a1.6 1.6 0 0 1-1.6-1.6v-2.8a1.6 1.6 0 0 1 1.6-1.6z"/>`,
+  copy: "M19 21H8V7h11zm0-16H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2m-3-4H4a2 2 0 0 0-2 2v14h2V3h12z",
+  trash: "M19 4h-3.5l-1-1h-5l-1 1H5v2h14zM6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6z",
+  chevron: "M8.59 16.58 13.17 12 8.59 7.41 10 6l6 6-6 6z",
+  group: "M3 5h8v2H3zm0 4h8v2H3zm0 4h8v2H3zm11-8h7v14h-7z",
 };
-const svg = (d, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}"><path fill="currentColor" d="${d}"/></svg>`;
+const svg = (d, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}">${d.startsWith("<") ? d : `<path fill="currentColor" d="${d}"/>`}</svg>`;
 
 class MusicAlarmPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._alarms = [];
+    this._groups = [];
     this._sounds = [];
     this._defaults = {};
     this._edit = null; // alarm being edited in the dialog
     this._audio = null;
     this._playing = null;
     this._filter = { speakers: "", onlyMA: true };
+    try { this._collapsed = new Set(JSON.parse(localStorage.getItem("music_alarm_collapsed") || "[]")); } catch (e) { this._collapsed = new Set(); }
   }
 
   set hass(hass) {
@@ -117,8 +142,10 @@ class MusicAlarmPanel extends HTMLElement {
     try {
       const s = await this._hass.callWS({ type: "music_alarm/state" });
       this._alarms = s.alarms;
+      this._groups = s.groups || [];
       this._sounds = s.sounds;
       this._defaults = s.defaults;
+      this._groupDefaults = s.group_defaults || {};
       this._error = null;
     } catch (e) {
       this._error = e.message || String(e);
@@ -131,12 +158,21 @@ class MusicAlarmPanel extends HTMLElement {
   _subscribe() {
     if (this._unsub || !this._hass) return;
     this._unsub = this._hass.connection.subscribeMessage((msg) => {
-      this._alarms = msg.alarms;
-      if (!this._edit) this._renderList();
+      this._apply(msg);
+      if (!this._edit && !this._gedit) this._renderList();
     }, { type: "music_alarm/subscribe" });
   }
 
   // ------------------------------------------------------------ helpers
+
+  _apply(r) {
+    if (r?.alarms) this._alarms = r.alarms;
+    if (r?.groups) this._groups = r.groups;
+  }
+
+  _group(id) {
+    return this._groups.find((g) => g.id === id);
+  }
 
   _fmtDay(iso) {
     if (!iso) return "";
@@ -224,6 +260,7 @@ class MusicAlarmPanel extends HTMLElement {
       <div class="toolbar">
         ${this._narrow ? `<button class="icon menu" title="Menu"><svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>` : ""}
         <div class="title">${esc(t.title)}</div>
+        <button class="primary" id="add-group">${svg("M3 5h8v2H3zm0 4h8v2H3zm0 4h8v2H3zm11-8h2v4h4v2h-4v4h-2v-4h-4V9h4z")} ${esc(t.addGroup)}</button>
         <button class="primary" id="add">${svg("M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z")} ${esc(t.add)}</button>
       </div>
       <div class="content">
@@ -236,6 +273,7 @@ class MusicAlarmPanel extends HTMLElement {
     this.shadowRoot.querySelector(".menu")?.addEventListener("click", () =>
       this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })));
     this.shadowRoot.getElementById("add").onclick = () => this._open(null);
+    this.shadowRoot.getElementById("add-group").onclick = () => this._openGroup(null);
     this._renderList();
   }
 
@@ -255,26 +293,69 @@ class MusicAlarmPanel extends HTMLElement {
       list.innerHTML = `<div class="empty">${esc(t.none)}</div>`;
       return;
     }
-    list.innerHTML = this._alarms.map((a) => {
+    const card = (a) => {
       const days = a.days.length === 7 ? t.daily : a.days.length ? t.dayNames.filter((_, i) => a.days.includes(i)).join(" ") : t.once;
+      const active = a.active ?? a.enabled;
+      const groupOff = a.enabled && !active;
       const state = a.ringing ? `<span class="badge ring">${esc(t.ringing)}</span>`
         : a.snoozed_until ? `<span class="badge">${esc(t.snoozedUntil)} ${esc(this._fmtDay(a.snoozed_until))}</span>` : "";
-      return `<div class="card ${a.enabled ? "" : "disabled"}" data-id="${esc(a.id)}">
+      return `<div class="card ${active ? "" : "disabled"}" data-id="${esc(a.id)}">
         <div class="time">${esc(a.time)}</div>
         <div class="info"><div class="name">${esc(a.name)}</div><div class="muted">${esc(days)} · ${esc(a.media ? (a.media_label || "Music Assistant") : this._soundLabel(a.sound))}</div></div>
-        <div class="next">${a.enabled
+        <div class="next">${groupOff ? esc(t.groupOff) : a.enabled
           ? `${esc(t.nextRing)}: <b>${a.next_ring ? esc(this._fmtDay(a.next_ring)) : esc(t.noNext)}</b>${a.skip_next ? ` <span class="badge warn">${esc(t.skipNext)}</span>` : ""}`
           : esc(t.off)} ${state}</div>
         <div class="actions">
           ${a.ringing || a.snoozed_until ? `<button data-act="stop" class="primary">${esc(t.stop)}</button>` : ""}
           ${a.ringing ? `<button data-act="snooze">${esc(t.snooze)}</button>` : ""}
-          <button data-act="edit">${esc(t.edit)}</button>
-          ${a.enabled ? `<button data-act="skip">${esc(a.skip_next ? t.unskip : t.skipNext)}</button>` : ""}
+          ${active ? `<button class="ib ${a.skip_next ? "on" : ""}" data-act="skip" title="${esc(a.skip_next ? t.unskip : t.skipNext)}" aria-label="${esc(a.skip_next ? t.unskip : t.skipNext)}">${svg(ICON.skip)}</button>` : ""}
+          <button class="ib" data-act="edit" title="${esc(t.edit)}" aria-label="${esc(t.edit)}">${svg(ICON.edit)}</button>
+          <button class="ib" data-act="duplicate" title="${esc(t.duplicate)}" aria-label="${esc(t.duplicate)}">${svg(ICON.copy)}</button>
+          <button class="ib del ${this._armDelete === a.id ? "armed" : ""}" data-act="delete" title="${esc(this._armDelete === a.id ? t.deleteAgain : t.delete)}" aria-label="${esc(t.delete)}">${svg(ICON.trash)}</button>
         </div>
         <label class="switch"><input type="checkbox" data-act="toggle" ${a.enabled ? "checked" : ""}><span></span></label>
-        ${a.enabled && a.skip_reason ? `<div class="reason">${esc(t.skipped)} – ${esc(a.skip_reason)}</div>` : ""}
+        ${active && a.skip_reason ? `<div class="reason">${esc(t.skipped)} – ${esc(a.skip_reason)}</div>` : ""}
       </div>`;
-    }).join("");
+    };
+    const sections = this._groups.map((g) => {
+      const members = this._alarms.filter((a) => a.group === g.id);
+      const closed = this._collapsed.has(g.id);
+      const nextAt = members.filter((a) => a.active ?? a.enabled).map((a) => [a.snoozed_until, a.next_ring].filter(Boolean).sort()[0]).filter(Boolean).sort()[0];
+      const ringing = members.some((a) => a.ringing);
+      return `<div class="group ${g.enabled ? "" : "off"} ${closed ? "closed" : ""}" data-group="${esc(g.id)}">
+        <div class="ghead">
+          <button class="ib fold" data-gact="fold" title="${esc(closed ? t.expand : t.collapse)}" aria-expanded="${!closed}">${svg(ICON.chevron, 20)}</button>
+          <div class="gname" data-gact="fold">${esc(g.name)}</div>
+          <span class="muted" data-gact="fold">${members.length} ${esc(t.groupHasAlarms)}${g.enabled ? (nextAt ? ` · ${esc(t.nextRing)}: <b>${esc(this._fmtDay(nextAt))}</b>` : "") : ` · ${esc(t.off)}`}${ringing ? ` <span class="badge ring">${esc(t.ringing)}</span>` : ""}${!closed && g.calendar_override && g.calendar_mode !== "off" ? ` · ${esc(t.calRule)}: ${esc(g.calendar_mode === "skip" ? t.ruleSkip : t.ruleOnly)} ${esc(g.keywords || t.anyEvent)}` : ""}</span>
+          <span class="spacer" data-gact="fold"></span>
+          <button class="ib" data-gact="edit" title="${esc(t.editGroup)}" aria-label="${esc(t.editGroup)}">${svg(ICON.edit)}</button>
+          <label class="switch" title="${esc(t.groupSwitchHint)}"><input type="checkbox" data-gact="toggle" ${g.enabled ? "checked" : ""}><span></span></label>
+        </div>
+        <div class="gbody" ${closed ? "hidden" : ""}>${members.map(card).join("") || `<div class="hint" style="padding:4px 2px">${esc(t.groupNoAlarms)}</div>`}</div>
+      </div>`;
+    });
+    const loose = this._alarms.filter((a) => !this._group(a.group));
+    if (loose.length) {
+      sections.push(this._groups.length
+        ? `<div class="group plain"><div class="ghead"><div class="gname muted">${esc(t.ungrouped)}</div></div><div class="gbody">${loose.map(card).join("")}</div></div>`
+        : loose.map(card).join(""));
+    }
+    list.innerHTML = sections.join("");
+    list.querySelectorAll("[data-gact]").forEach((el) => {
+      const gid = el.closest(".group").dataset.group;
+      if (el.dataset.gact === "edit") el.onclick = () => this._openGroup(this._group(gid));
+      else if (el.dataset.gact === "fold") el.onclick = () => {
+        this._collapsed.has(gid) ? this._collapsed.delete(gid) : this._collapsed.add(gid);
+        try { localStorage.setItem("music_alarm_collapsed", JSON.stringify([...this._collapsed])); } catch (e) { /* private mode */ }
+        this._renderList();
+      };
+      else el.onchange = async () => {
+        try {
+          this._apply(await this._hass.callWS({ type: "music_alarm/group_toggle", group_id: gid, enabled: el.checked }));
+        } catch (e) { this._toast(e.message || String(e)); }
+        this._renderList();
+      };
+    });
     list.querySelectorAll("[data-act]").forEach((el) => {
       const id = el.closest(".card").dataset.id;
       const act = el.dataset.act;
@@ -282,9 +363,22 @@ class MusicAlarmPanel extends HTMLElement {
         if (act === "edit") return this._open(this._alarms.find((a) => a.id === id));
         if (act === "duplicate") return this._duplicate(this._alarms.find((a) => a.id === id));
         if (act === "calcheck") return this._calendarCheck(id);
+        if (act === "delete") {
+          if (this._armDelete !== id) {
+            this._armDelete = id;
+            clearTimeout(this._armTimer);
+            this._armTimer = setTimeout(() => { this._armDelete = null; if (!this._edit && !this._gedit) this._renderList(); }, 3000);
+            this._toast(t.deleteAgain);
+            return this._renderList();
+          }
+          this._armDelete = null;
+          try { this._apply(await this._hass.callWS({ type: "music_alarm/delete", alarm_id: id })); this._toast(t.deleted); }
+          catch (e) { this._toast(e.message || String(e)); }
+          return this._renderList();
+        }
         try {
           const r = await this._hass.callWS({ type: "music_alarm/action", alarm_id: id, action: act });
-          this._alarms = r.alarms;
+          this._apply(r);
         } catch (e) {
           this._toast(e.message || String(e));
         }
@@ -306,7 +400,7 @@ class MusicAlarmPanel extends HTMLElement {
     dlg.querySelector(".backdrop").addEventListener("click", (e) => { if (e.target.classList.contains("backdrop")) close(); });
     try {
       const r = await this._hass.callWS({ type: "music_alarm/calendar_check", alarm_id: id });
-      this._alarms = r.alarms;
+      this._apply(r);
       const lang = this._hass.language || "en";
       dlg.querySelector("#cal-body").innerHTML = `<div class="hint" style="margin-bottom:10px">${esc(t.calHint)}</div>
         <div class="calcheck">${r.days.map((d) => {
@@ -342,7 +436,7 @@ class MusicAlarmPanel extends HTMLElement {
   _duplicate(alarm) {
     this._open(alarm);
     const a = this._edit;
-    for (const k of ["id", "ringing", "snoozed_until", "next_ring", "skip_next", "skip_reason"]) delete a[k];
+    for (const k of ["id", "ringing", "snoozed_until", "next_ring", "skip_next", "skip_reason", "active"]) delete a[k];
     a.name = `${a.name} (${this.t.copySuffix})`.slice(0, 60);
     this._isNew = true;
     this._isCopy = true;
@@ -399,17 +493,25 @@ class MusicAlarmPanel extends HTMLElement {
         <details><summary class="hint">${esc(t.maManual)}</summary><input id="f-media" value="${esc(a.media || "")}" placeholder="library://playlist/…" style="margin-top:6px"><div class="hint">${esc(t.musicHint)}</div></details>`}
       </div>
 
-      <div class="field"><span>${esc(t.volume)}: <b id="vol-val">${a.volume}%</b></span>
-        <input id="f-volume" type="range" min="1" max="100" value="${a.volume}"></div>
+      <div class="grid2 volrow">
+        <div class="field"><span>${esc(t.volume)}: <b id="vol-val">${a.volume}%</b></span>
+          <input id="f-volume" type="range" min="1" max="100" value="${a.volume}"></div>
+        <label class="field"><span>${esc(t.ramp)}</span><input id="f-fade" type="number" min="0" max="600" value="${a.fade_in}"></label>
+      </div>
+      <div class="hint" style="margin:-8px 0 14px">${esc(t.rampHint)}</div>
+
+      ${this._groups.length ? `<label class="field"><span>${esc(t.groupLabel)}</span>
+        <select id="f-group"><option value="">${esc(t.noGroup)}</option>${this._groups.map((g) => `<option value="${esc(g.id)}" ${a.group === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>` : ""}
 
       <button class="link more" id="toggle-adv">${this._showAdvanced ? "▾" : "▸"} ${esc(t.advanced)}</button>
       <div class="advanced" ${this._showAdvanced ? "" : "hidden"}>
-        <div class="grid3">
-          <label class="field"><span>${esc(t.fade)}</span><input id="f-fade" type="number" min="0" max="600" value="${a.fade_in}"></label>
+        <div class="grid2 even">
           <label class="field"><span>${esc(t.snoozeMin)}</span><input id="f-snooze" type="number" min="1" max="60" value="${a.snooze}"></label>
           <label class="field"><span>${esc(t.maxMin)}</span><input id="f-max" type="number" min="0" max="120" value="${a.max_minutes}"></label>
         </div>
 
+        ${(() => { const g = this._group(a.group); return g && g.calendar_override ? `<div class="field"><span>${esc(t.calendar)}</span><div class="hint">${esc(t.groupRulesFrom)} „${esc(g.name)}“: ${esc(g.calendar_mode === "off" ? t.modeOff : `${g.calendar_mode === "skip" ? t.ruleSkip : t.ruleOnly} ${g.keywords || t.anyEvent}`)}</div></div>` : ""; })()}
+        <div ${this._group(a.group)?.calendar_override ? "hidden" : ""}>
         <div class="field"><span>${esc(t.calendar)}</span>
           <select id="f-mode">${[["off", t.modeOff], ["skip", t.modeSkip], ["only", t.modeOnly]].map(([v, l]) => `<option value="${v}" ${a.calendar_mode === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
         </div>
@@ -419,6 +521,7 @@ class MusicAlarmPanel extends HTMLElement {
           </div>
           <label class="field"><span>${esc(t.keywords)}</span><input id="f-keywords" value="${esc(a.keywords || "")}" placeholder="${this.t === TEXT.de ? "Urlaub, Zeitausgleich, frei" : "Vacation, Day off, Holiday"}"><div class="hint">${esc(t.keywordsHint)}</div></label>
         </div>
+        </div>
       </div>
 
       <label class="check enabled"><input type="checkbox" id="f-enabled" ${a.enabled ? "checked" : ""}> ${esc(t.enabled)}</label>
@@ -427,7 +530,7 @@ class MusicAlarmPanel extends HTMLElement {
         ${this._isNew ? "" : `<button class="danger" id="delete">${esc(this._confirmDelete ? t.confirmDelete : t.delete)}</button>
         <button id="duplicate">${esc(t.duplicate)}</button>
         <button id="dlg-test">${svg(ICON.play, 16)} ${esc(t.test)}</button>
-        ${a.calendar_mode !== "off" && a.calendars.length ? `<button id="dlg-calcheck">${esc(t.calCheck)}</button>` : ""}`}
+        ${(() => { const g = this._group(a.group); const r = g && g.calendar_override ? g : a; return r.calendar_mode !== "off" && r.calendars.length; })() ? `<button id="dlg-calcheck">${esc(t.calCheck)}</button>` : ""}`}
         <span class="spacer"></span>
         <button id="cancel">${esc(t.cancel)}</button>
         <button class="primary" id="save">${esc(t.save)}</button>
@@ -442,8 +545,9 @@ class MusicAlarmPanel extends HTMLElement {
     a.name = $("f-name").value.trim();
     a.time = $("f-time").value || a.time;
     a.volume = +$("f-volume").value;
-    if ($("f-fade")) {
-      a.fade_in = +$("f-fade").value || 0;
+    a.fade_in = +$("f-fade").value || 0;
+    if ($("f-group")) a.group = $("f-group").value;
+    if ($("f-snooze")) {
       a.snooze = +$("f-snooze").value || 9;
       a.max_minutes = +$("f-max").value || 0;
       a.calendar_mode = $("f-mode").value;
@@ -505,6 +609,7 @@ class MusicAlarmPanel extends HTMLElement {
     vol.oninput = () => { root.getElementById("vol-val").textContent = `${vol.value}%`; if (this._audio) this._audio.volume = Math.min(1, vol.value / 100 + 0.2); };
     root.getElementById("toggle-adv").onclick = () => { this._showAdvanced = !this._showAdvanced; rerender(); };
     root.getElementById("f-mode")?.addEventListener("change", rerender);
+    root.getElementById("f-group")?.addEventListener("change", rerender);
     root.getElementById("duplicate")?.addEventListener("click", () => {
       this._collect();
       this._duplicate(clone(this._edit));
@@ -512,7 +617,7 @@ class MusicAlarmPanel extends HTMLElement {
     root.getElementById("dlg-test")?.addEventListener("click", async () => {
       try {
         const r = await this._hass.callWS({ type: "music_alarm/action", alarm_id: a.id, action: "test" });
-        this._alarms = r.alarms;
+        this._apply(r);
         this._toast(this.t.tested);
       } catch (e) {
         this._toast(e.message || String(e));
@@ -525,7 +630,7 @@ class MusicAlarmPanel extends HTMLElement {
     root.getElementById("delete")?.addEventListener("click", async () => {
       if (!this._confirmDelete) { this._confirmDelete = true; return rerender(); }
       const s = await this._hass.callWS({ type: "music_alarm/delete", alarm_id: a.id });
-      this._alarms = s.alarms;
+      this._apply(s);
       this._toast(this.t.deleted);
       this._close();
     });
@@ -533,6 +638,106 @@ class MusicAlarmPanel extends HTMLElement {
     root.querySelector(".dialog").addEventListener("keydown", (e) => {
       if (e.key === "Escape") this._close();
       if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") this._save();
+    });
+  }
+
+  // ------------------------------------------------------------ group dialog
+
+  _openGroup(group) {
+    this._edit = null;
+    this._gedit = group ? clone(group) : { ...clone(this._groupDefaults), name: "", members: [] };
+    if (!group) this._gedit.calendars = [];
+    this._gIsNew = !group;
+    this._confirmDelete = false;
+    this._renderGroupDialog();
+  }
+
+  _closeGroup() {
+    this._gedit = null;
+    this.shadowRoot.getElementById("dialog").innerHTML = "";
+    this._renderList();
+  }
+
+  _collectGroup() {
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const g = this._gedit;
+    g.name = $("g-name").value.trim();
+    g.enabled = $("g-enabled").checked;
+    g.calendar_override = $("g-override").checked;
+    if ($("g-mode")) g.calendar_mode = $("g-mode").value;
+    if ($("g-keywords")) g.keywords = $("g-keywords").value.trim();
+  }
+
+  _renderGroupDialog() {
+    const t = this.t, g = this._gedit;
+    const calendars = this._calendars();
+    const dlg = this.shadowRoot.getElementById("dialog");
+    dlg.innerHTML = `<div class="backdrop"><div class="dialog" role="dialog">
+      <h2>${esc(this._gIsNew ? t.addGroup : t.editGroup)}</h2>
+      <label class="field"><span>${esc(t.name)}</span><input id="g-name" value="${esc(g.name)}" placeholder="${this.t === TEXT.de ? "z. B. Arbeitstage" : "e.g. Workdays"}"></label>
+      <div class="field"><span>${esc(t.groupMembers)}</span>
+        <div class="pick">${this._alarms.length ? this._alarms.map((a) => {
+          const other = a.group && a.group !== g.id ? this._group(a.group) : null;
+          return `<label class="opt"><input type="checkbox" data-member="${esc(a.id)}" ${g.members.includes(a.id) ? "checked" : ""}>
+            <span><b>${esc(a.time)}</b> ${esc(a.name)}</span>${other ? `<small>${esc(t.groupLabel)}: ${esc(other.name)}</small>` : ""}</label>`;
+        }).join("") : `<div class="hint" style="padding:8px">${esc(t.groupNoAlarms)}</div>`}</div>
+      </div>
+      <label class="check" style="margin-bottom:6px"><input type="checkbox" id="g-override" ${g.calendar_override ? "checked" : ""}> ${esc(t.groupOverride)}</label>
+      <div class="hint" style="margin-bottom:12px">${esc(t.groupOverrideHint)}</div>
+      <div ${g.calendar_override ? "" : "hidden"}>
+        <div class="field"><span>${esc(t.calendar)}</span>
+          <select id="g-mode">${[["off", t.modeOff], ["skip", t.modeSkip], ["only", t.modeOnly]].map(([v, l]) => `<option value="${v}" ${g.calendar_mode === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+        </div>
+        <div ${g.calendar_mode === "off" ? "hidden" : ""}>
+          <div class="field"><span>${esc(t.calendars)}</span>
+            <div class="pick small">${calendars.length ? calendars.map((c) => `<label class="opt"><input type="checkbox" data-gcal="${esc(c.id)}" ${g.calendars.includes(c.id) ? "checked" : ""}><span>${esc(c.name)}</span><small>${esc(c.id)}</small></label>`).join("") : `<div class="hint">${esc(t.noCalendars)}</div>`}</div>
+          </div>
+          <label class="field"><span>${esc(t.keywords)}</span><input id="g-keywords" value="${esc(g.keywords || "")}" placeholder="${this.t === TEXT.de ? "Urlaub, Zeitausgleich, frei" : "Vacation, Day off, Holiday"}"><div class="hint">${esc(t.keywordsHint)}</div></label>
+        </div>
+      </div>
+      <label class="check enabled"><input type="checkbox" id="g-enabled" ${g.enabled ? "checked" : ""}> ${esc(t.enabled)}</label>
+      <div class="hint">${esc(t.groupSwitchHint)}</div>
+      <div class="error" id="gerr" hidden></div>
+      <div class="footer">
+        ${this._gIsNew ? "" : `<button class="danger" id="g-delete" title="${esc(t.groupDeleteHint)}">${esc(this._confirmDelete ? t.confirmDelete : t.delete)}</button>`}
+        <span class="spacer"></span>
+        <button id="g-cancel">${esc(t.cancel)}</button>
+        <button class="primary" id="g-save">${esc(t.save)}</button>
+      </div>
+    </div></div>`;
+    const root = this.shadowRoot;
+    const rerender = () => { this._collectGroup(); this._renderGroupDialog(); };
+    root.querySelector(".backdrop").addEventListener("click", (e) => { if (e.target.classList.contains("backdrop")) this._closeGroup(); });
+    root.getElementById("g-cancel").onclick = () => this._closeGroup();
+    root.querySelectorAll("[data-member]").forEach((c) => (c.onchange = () => {
+      g.members = c.checked ? [...new Set([...g.members, c.dataset.member])] : g.members.filter((x) => x !== c.dataset.member);
+    }));
+    root.querySelectorAll("[data-gcal]").forEach((c) => (c.onchange = () => {
+      g.calendars = c.checked ? [...new Set([...g.calendars, c.dataset.gcal])] : g.calendars.filter((x) => x !== c.dataset.gcal);
+    }));
+    root.getElementById("g-override").onchange = rerender;
+    root.getElementById("g-mode")?.addEventListener("change", rerender);
+    root.getElementById("g-delete")?.addEventListener("click", async () => {
+      if (!this._confirmDelete) { this._confirmDelete = true; return rerender(); }
+      this._apply(await this._hass.callWS({ type: "music_alarm/group_delete", group_id: g.id }));
+      this._toast(t.deleted);
+      this._closeGroup();
+    });
+    const save = async () => {
+      this._collectGroup();
+      const err = root.getElementById("gerr");
+      if (!g.name) { err.textContent = t.needName; err.hidden = false; return; }
+      const { members, ringing, ...group } = g;
+      try {
+        this._apply(await this._hass.callWS({ type: "music_alarm/group_save", group, members }));
+        this._toast(t.saved);
+        this._closeGroup();
+      } catch (e) { err.textContent = e.message || String(e); err.hidden = false; }
+    };
+    root.getElementById("g-save").onclick = save;
+    root.querySelector(".dialog").addEventListener("keydown", (e) => {
+      if (e.key === "Escape") this._closeGroup();
+      if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") save();
     });
   }
 
@@ -571,7 +776,7 @@ class MusicAlarmPanel extends HTMLElement {
     if (!a.players.length) return fail(t.needSpeaker);
     try {
       const s = await this._hass.callWS({ type: "music_alarm/save", alarm: a });
-      this._alarms = s.alarms;
+      this._apply(s);
       this._toast(t.saved);
       this._close();
     } catch (e) {
@@ -626,6 +831,26 @@ const STYLE = `
   .calrow .hit { color: var(--primary-color); font-weight: 600; }
   .warnbox { font-size: 13px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warning-color, #f4b400) 18%, transparent); }
   .warntext { color: var(--warning-color, #f4b400); }
+  .ib { padding: 6px; border-radius: 50%; border-color: transparent; background: none; color: var(--secondary-text-color); }
+  .ib:hover { color: var(--primary-color); border-color: transparent; background: var(--secondary-background-color); }
+  .ib.on { color: var(--warning-color, #f4b400); background: color-mix(in srgb, var(--warning-color, #f4b400) 16%, transparent); }
+  .ib.del:hover, .ib.del.armed { color: var(--error-color, #db4437); }
+  .ib.del.armed { background: color-mix(in srgb, var(--error-color, #db4437) 16%, transparent); }
+  .actions .ib { padding: 6px; }
+  .fold svg { transition: transform .15s; transform: rotate(90deg); }
+  .group.closed .fold svg { transform: rotate(0deg); }
+  .ghead [data-gact="fold"] { cursor: pointer; }
+  .group.closed { margin-bottom: 2px; }
+  .group { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .ghead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 2px 0; color: var(--primary-color); }
+  .ghead .gname { font-weight: 600; font-size: 16px; color: var(--primary-text-color); }
+  .ghead .muted { font-size: 13px; }
+  .ghead button { padding: 4px 10px; font-size: 13px; }
+  .gbody { display: flex; flex-direction: column; gap: 8px; padding-left: 12px; border-left: 3px solid color-mix(in srgb, var(--primary-color) 45%, transparent); }
+  .group.off .gbody { border-left-color: var(--divider-color); }
+  .group.plain .gbody { border-left-color: transparent; padding-left: 0; }
+  .grid2.even { grid-template-columns: 1fr 1fr; }
+  .volrow { align-items: end; }
   .empty { text-align: center; color: var(--secondary-text-color); padding: 48px 16px; border: 1px dashed var(--divider-color); border-radius: 12px; }
   .error { color: var(--error-color, #db4437); margin: 8px 0; }
   .switch { position: relative; width: 42px; height: 24px; flex: none; }
@@ -685,7 +910,8 @@ const STYLE = `
     .content { padding: 12px; }
     .list { grid-template-columns: 1fr; }
     .grid2 { grid-template-columns: 1fr 120px; }
-    .grid3 { grid-template-columns: 1fr; }
+    .grid3, .grid2.even { grid-template-columns: 1fr; }
+    .toolbar button.primary { padding: 7px 10px; font-size: 13px; }
     .backdrop { padding: 0; align-items: flex-end; }
     .dialog { border-radius: 16px 16px 0 0; max-height: 92vh; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
     .toolbar button.primary span { display: none; }

@@ -10,7 +10,7 @@ SOUND_URL = "/api/music_alarm/sound"
 PANEL_URL_PATH = "music-alarm"
 PANEL_STATIC_URL = "/music_alarm_static"
 PANEL_COMPONENT = "music-alarm-panel"
-VERSION = "0.4.3"
+VERSION = "0.6.3"
 AUDIO_EXT = (".ogg", ".mp3", ".flac", ".m4a", ".wav", ".aac", ".opus")
 
 # global options
@@ -45,7 +45,21 @@ DEFAULT_ALARM = {
     # the single date (ISO "YYYY-MM-DD") a pending skip applies to; keeps a
     # skip from lingering past its day and later swallowing a wrong occurrence
     "skip_next_date": None,
+    # id of the alarm group ("" = none)
+    "group": "",
 }
+
+# defaults for a new alarm group
+DEFAULT_GROUP = {
+    "name": "Gruppe",
+    "enabled": True,
+    # True: the group's calendar rules apply to all of its alarms
+    "calendar_override": False,
+    "calendar_mode": MODE_OFF,
+    "calendars": [],
+    "keywords": "",
+}
+GROUP_CALENDAR_KEYS = ("calendar_mode", "calendars", "keywords")
 
 EVENT_RINGING = "music_alarm_ringing"
 EVENT_STOPPED = "music_alarm_stopped"

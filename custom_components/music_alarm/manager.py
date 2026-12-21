@@ -21,6 +21,8 @@ from .const import (
     CONF_LOOKAHEAD,
     CONF_SOUND_DIRS,
     DEFAULT_ALARM,
+    DEFAULT_GROUP,
+    GROUP_CALENDAR_KEYS,
     DEFAULT_LOOKAHEAD,
     DEFAULT_SOUND_DIRS,
     EVENT_RINGING,
@@ -51,6 +53,7 @@ class AlarmManager:
         self.options = options
         self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.alarms: dict[str, dict[str, Any]] = {}
+        self.groups: dict[str, dict[str, Any]] = {}
         # runtime state per alarm
         self.next_ring: dict[str, datetime | None] = {}
         self.skip_reason: dict[str, str | None] = {}
@@ -60,18 +63,26 @@ class AlarmManager:
         self._stop_timers: dict[str, CALLBACK_TYPE] = {}
         self._fade_tasks: dict[str, asyncio.Task] = {}
         self._saved_volume: dict[str, dict[str, float]] = {}
+        # alarm id -> {entity_id: queue snapshot} of Music Assistant players
+        self._queue_snapshots: dict[str, dict[str, dict[str, Any]]] = {}
         self._announce_tasks: dict[str, list[asyncio.Task]] = {}
         self._unsub_refresh: CALLBACK_TYPE | None = None
         # platform -> (async_add_entities, factory(alarm_id) -> entities)
         self.adders: dict[str, tuple] = {}
+        # platform -> (async_add_entities, factory(group_id) -> entities)
+        self.group_adders: dict[str, tuple] = {}
         self._loop_locks: dict[str, asyncio.Lock] = {}
 
     # ------------------------------------------------------------- storage
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
+        for group in data.get("groups", []):
+            self.groups[group["id"]] = {**DEFAULT_GROUP, **group}
         for alarm in data.get("alarms", []):
             self.alarms[alarm["id"]] = {**DEFAULT_ALARM, **alarm}
+            if self.alarms[alarm["id"]].get("group") not in self.groups:
+                self.alarms[alarm["id"]]["group"] = ""
         # migrate a legacy boolean skip (no date) to a dated one, so it still
         # skips exactly the next ring once instead of lingering indefinitely
         for alarm in self.alarms.values():
@@ -86,7 +97,7 @@ class AlarmManager:
         await self.async_reschedule_all()
 
     async def async_save(self) -> None:
-        await self._store.async_save({"alarms": list(self.alarms.values())})
+        await self._store.async_save({"alarms": list(self.alarms.values()), "groups": list(self.groups.values())})
 
     async def async_unload(self) -> None:
         if self._unsub_refresh:
@@ -138,6 +149,100 @@ class AlarmManager:
         dev_reg = dr.async_get(self.hass)
         if device := self._device(dev_reg, alarm_id):
             dev_reg.async_remove_device(device.id)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    # ------------------------------------------------------------- groups
+
+    def group_of(self, alarm: dict[str, Any]) -> dict[str, Any] | None:
+        return self.groups.get(alarm.get("group") or "")
+
+    def is_active(self, alarm: dict[str, Any]) -> bool:
+        """Switched on itself and not switched off through its group."""
+        group = self.group_of(alarm)
+        return bool(alarm.get("enabled")) and (not group or bool(group.get("enabled", True)))
+
+    def effective(self, alarm: dict[str, Any]) -> dict[str, Any]:
+        """The alarm with the calendar rules that apply – its group's, if the group sets them."""
+        group = self.group_of(alarm)
+        if group and group.get("calendar_override"):
+            return {**alarm, **{k: group.get(k) for k in GROUP_CALENDAR_KEYS}}
+        return alarm
+
+    def group_name(self, group: dict[str, Any]) -> str:
+        prefix = "Weckergruppe" if (self.hass.config.language or "").startswith("de") else "Alarm group"
+        return f"{prefix} {group.get('name') or ''}".strip()
+
+    def group_snapshot(self) -> list[dict[str, Any]]:
+        out = []
+        for gid, group in self.groups.items():
+            members = [aid for aid, a in self.alarms.items() if a.get("group") == gid]
+            out.append({**group, "members": members, "ringing": any(self.ringing.get(a) for a in members)})
+        out.sort(key=lambda g: g["name"].lower())
+        return out
+
+    async def async_save_group(self, data: dict[str, Any], members: list[str] | None = None) -> str:
+        gid = data.get("id") or uuid.uuid4().hex[:8]
+        is_new = gid not in self.groups
+        old = self.groups.get(gid, {})
+        self.groups[gid] = {**DEFAULT_GROUP, **old, **data, "id": gid}
+        if members is not None:
+            for aid, alarm in self.alarms.items():
+                if aid in members:
+                    alarm["group"] = gid
+                elif alarm.get("group") == gid:
+                    alarm["group"] = ""
+        await self.async_save()
+        if is_new:
+            for add_entities, factory in self.group_adders.values():
+                add_entities(factory(gid))
+        elif old.get("name") != self.groups[gid]["name"]:
+            self._rename_group_device(gid)
+        if not self.groups[gid]["enabled"]:
+            await self._stop_group(gid)
+        await self.async_reschedule_all()
+        return gid
+
+    async def async_set_group_enabled(self, gid: str, enabled: bool) -> None:
+        if gid not in self.groups:
+            return
+        self.groups[gid]["enabled"] = enabled
+        await self.async_save()
+        if not enabled:
+            await self._stop_group(gid)
+        await self.async_reschedule_all()
+
+    async def _stop_group(self, gid: str) -> None:
+        for aid, alarm in self.alarms.items():
+            if alarm.get("group") == gid:
+                await self.async_stop(aid, reason="disabled")
+
+    async def async_remove_group(self, gid: str) -> None:
+        if gid not in self.groups:
+            return
+        for alarm in self.alarms.values():
+            if alarm.get("group") == gid:
+                alarm["group"] = ""
+        self.groups.pop(gid)
+        await self.async_save()
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+        from .const import DOMAIN
+
+        ent_reg = er.async_get(self.hass)
+        for entry in list(ent_reg.entities.values()):
+            if entry.platform == DOMAIN and (entry.unique_id or "").startswith(f"group_{gid}_"):
+                ent_reg.async_remove(entry.entity_id)
+        dev_reg = dr.async_get(self.hass)
+        if device := self._device(dev_reg, f"group_{gid}"):
+            dev_reg.async_remove_device(device.id)
+        await self.async_reschedule_all()
+
+    def _rename_group_device(self, gid: str) -> None:
+        from homeassistant.helpers import device_registry as dr
+
+        dev_reg = dr.async_get(self.hass)
+        if device := self._device(dev_reg, f"group_{gid}"):
+            dev_reg.async_update_device(device.id, name=self.group_name(self.groups[gid]))
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     def _device(self, dev_reg, alarm_id: str):
@@ -202,6 +307,7 @@ class AlarmManager:
         for aid, alarm in self.alarms.items():
             out.append({
                 **alarm,
+                "active": self.is_active(alarm),
                 "next_ring": (n.isoformat() if (n := self.next_ring.get(aid)) else None),
                 "skip_reason": self.skip_reason.get(aid),
                 "ringing": bool(self.ringing.get(aid)),
@@ -411,7 +517,7 @@ class AlarmManager:
 
     async def async_calendar_check(self, alarm_id: str, days: int = 7) -> list[dict[str, Any]]:
         """What the alarm sees in its calendars for the coming days – for the panel."""
-        alarm = self.alarms[alarm_id]
+        alarm = self.effective(self.alarms[alarm_id])
         out = []
         today = dt_util.now().date()
         for offset in range(days):
@@ -437,6 +543,7 @@ class AlarmManager:
         return out
 
     async def _calendar_allows(self, alarm: dict[str, Any], day: date) -> tuple[bool, str | None]:
+        alarm = self.effective(alarm)
         mode = alarm.get("calendar_mode")
         if mode not in (MODE_SKIP, MODE_ONLY) or not alarm.get("calendars"):
             return True, None
@@ -475,7 +582,7 @@ class AlarmManager:
         self, alarm: dict[str, Any], ignore_skip: bool = False
     ) -> tuple[datetime | None, str | None]:
         """Next time the alarm really rings, and why earlier days are skipped."""
-        if not alarm.get("enabled"):
+        if not self.is_active(alarm):
             return None, None
         now = dt_util.now()
         days = alarm.get("days") or []
@@ -568,6 +675,113 @@ class AlarmManager:
 
     # ------------------------------------------------------------- ringing
 
+    # ------------------------------------------------------------- MA queues
+
+    def _mass(self):
+        """Music Assistant client of the HA integration, if it is loaded."""
+        entries = self.hass.config_entries.async_loaded_entries("music_assistant")
+        return getattr(entries[0].runtime_data, "mass", None) if entries else None
+
+    def _ma_player_id(self, entity_id: str) -> str | None:
+        from homeassistant.helpers import entity_registry as er
+
+        entry = er.async_get(self.hass).async_get(entity_id)
+        return entry.unique_id if entry and entry.platform == "music_assistant" else None
+
+    async def _snapshot_queues(self, alarm_id: str, players: list[str]) -> None:
+        """Remember what each Music Assistant player had queued before the alarm
+        replaces it (e.g. an audiobook), to put it back after the alarm."""
+        mass = self._mass()
+        if not mass or alarm_id in self._queue_snapshots:  # snoozed: keep the first snapshot
+            return
+        import time as _time
+
+        taken = {p for snaps in self._queue_snapshots.values() for p in snaps}
+        snaps: dict[str, dict[str, Any]] = {}
+        for p in players:
+            player_id = self._ma_player_id(p)
+            if not player_id or p in taken:
+                continue
+            try:
+                queue = await mass.player_queues.get_active_queue(player_id)
+                items = []
+                if queue and queue.items:
+                    offset = 0
+                    while True:
+                        batch = await mass.player_queues.get_queue_items(queue.queue_id, limit=500, offset=offset)
+                        items += batch
+                        if len(batch) < 500:
+                            break
+                        offset += 500
+                uris, index = [], None
+                for i, item in enumerate(items):
+                    uri = getattr(item.media_item, "uri", None) if item.media_item else None
+                    if not uri:
+                        continue
+                    if queue.current_index is not None and i == queue.current_index:
+                        index = len(uris)
+                    uris.append(uri)
+                elapsed = 0.0
+                if queue:
+                    elapsed = float(queue.elapsed_time or 0)
+                    if str(getattr(queue.state, "value", queue.state)) == "playing":
+                        elapsed += _time.time() - float(queue.elapsed_time_last_updated or _time.time())
+                snaps[p] = {
+                    "playing": bool(queue) and str(getattr(queue.state, "value", queue.state)) == "playing",
+                    "queue_id": queue.queue_id if queue else None,
+                    "player_id": player_id,
+                    "uris": uris,
+                    "index": index,
+                    "elapsed": max(0, int(elapsed)),
+                    "shuffle": bool(queue.shuffle_enabled) if queue else False,
+                    "repeat": getattr(queue.repeat_mode, "value", queue.repeat_mode) if queue else "off",
+                }
+                _LOGGER.debug("Saved queue of %s: %d items, index %s at %ss", p, len(uris), index, snaps[p]["elapsed"])
+            except Exception as err:  # never block the alarm because of this
+                _LOGGER.warning("Could not save the queue of %s: %s", p, err)
+        self._queue_snapshots[alarm_id] = snaps
+
+    async def _restore_queues(self, alarm_id: str) -> None:
+        """Put the saved queues back – playing again if they were playing before,
+        otherwise paused at the old position – or empty the queue if it was empty."""
+        snaps = self._queue_snapshots.pop(alarm_id, {})
+        volumes = self._saved_volume.get(alarm_id) or {}
+        mass = self._mass()
+        if not mass or not snaps:
+            return
+        from music_assistant_models.enums import QueueOption, RepeatMode
+
+        for p, snap in snaps.items():
+            try:
+                queue = await mass.player_queues.get_active_queue(snap["player_id"])
+                queue_id = queue.queue_id if queue else snap["queue_id"]
+                if not queue_id:
+                    continue
+                await mass.player_queues.clear(queue_id)
+                if not snap["uris"]:
+                    continue  # it was empty before the alarm – leave it empty
+                if snap["shuffle"]:
+                    await mass.player_queues.shuffle(queue_id, False)  # keep the saved order
+                await mass.player_queues.play_media(queue_id, snap["uris"], option=QueueOption.ADD)
+                if snap.get("playing"):
+                    # it was playing before the alarm: carry on at the old volume
+                    if volumes.get(p) is not None:
+                        await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": volumes[p]})
+                    await mass.player_queues.play_index(queue_id, snap["index"] or 0, seek_position=snap["elapsed"])
+                elif snap["index"] or snap["elapsed"] > 1:
+                    # jump back to the old item and position silently, then pause
+                    await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": 0})
+                    await mass.player_queues.play_index(queue_id, snap["index"] or 0, seek_position=snap["elapsed"])
+                    await asyncio.sleep(2)
+                    await mass.player_queues.pause(queue_id)
+                if snap["repeat"] and snap["repeat"] != "off":
+                    await mass.player_queues.repeat(queue_id, RepeatMode(snap["repeat"]))
+                if snap["shuffle"]:
+                    await mass.player_queues.shuffle(queue_id, True)
+                _LOGGER.info("Restored the queue of %s (%d items)", p, len(snap["uris"]))
+            except Exception as err:
+                _LOGGER.warning("Could not restore the queue of %s: %s", p, err)
+
     async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True)
@@ -597,8 +811,12 @@ class AlarmManager:
         if not alarm.get("media"):
             # make sure the long looped file exists before the speakers ask for it
             await self.async_looped_file(alarm["sound"], self.loop_seconds(alarm))
-        start_volume = min(0.1, target) if fade else target
+        await self._snapshot_queues(alarm_id, players)
+        # volume ramp: start (almost) silent and get louder up to the alarm volume
+        start_volume = 0.01 if fade else target
         for p in players:
+            if (st := self.hass.states.get(p)) and st.attributes.get("is_volume_muted"):
+                await self._call("media_player", "volume_mute", {"entity_id": p, "is_volume_muted": False})
             await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": start_volume})
             await self._call("media_player", "play_media", {
                 "entity_id": p, "media_content_id": media_id, "media_content_type": media_type,
@@ -649,9 +867,29 @@ class AlarmManager:
         except asyncio.CancelledError:
             pass
 
+    def _slow_volume(self, players: list[str]) -> bool:
+        """Cloud speakers (Echo/Alexa) rate-limit commands – ramp them in coarse steps."""
+        from homeassistant.helpers import entity_registry as er
+
+        reg = er.async_get(self.hass)
+        mass = self._mass()
+        for p in players:
+            entry = reg.async_get(p)
+            if entry and entry.platform in ("alexa_media", "alexa_devices"):
+                return True
+            if entry and entry.platform == "music_assistant" and mass:
+                try:
+                    player = mass.players.get(entry.unique_id)
+                    if player and "alexa" in str(getattr(player, "provider", "")).lower():
+                        return True
+                except Exception:  # noqa: BLE001
+                    pass
+        return False
+
     async def _fade(self, alarm_id: str, players: list[str], start: float, target: float, seconds: int) -> None:
-        # at most one volume step every 10 s – cloud speakers (Echo) rate-limit commands
-        steps = max(1, min(12, seconds // 10))
+        # a step every 2 s; cloud speakers (Echo) at most every 10 s, they rate-limit commands
+        interval = 10 if self._slow_volume(players) else 2
+        steps = max(1, seconds // interval)
         try:
             for i in range(1, steps + 1):
                 await asyncio.sleep(seconds / steps)
@@ -663,7 +901,7 @@ class AlarmManager:
         except asyncio.CancelledError:
             pass
 
-    async def _silence(self, alarm_id: str) -> None:
+    async def _silence(self, alarm_id: str, final: bool = True) -> None:
         alarm = self.alarms.get(alarm_id) or {}
         if task := self._fade_tasks.pop(alarm_id, None):
             task.cancel()
@@ -674,6 +912,9 @@ class AlarmManager:
         players, _ = self.resolve_players(alarm.get("players") or [])
         for p in players:
             await self._call("media_player", "media_stop", {"entity_id": p})
+        if final:
+            # alarm is over (not snoozed): give back what was queued before
+            await self._restore_queues(alarm_id)
         for p, vol in (self._saved_volume.pop(alarm_id, {}) or {}).items():
             await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": vol})
         self.ringing[alarm_id] = False
@@ -697,7 +938,7 @@ class AlarmManager:
         for aid in ids:
             if not self.ringing.get(aid):
                 continue
-            await self._silence(aid)
+            await self._silence(aid, final=False)
             mins = minutes or int(self.alarms[aid].get("snooze") or 9)
             until = dt_util.now() + timedelta(minutes=mins)
             self.snoozed_until[aid] = until
