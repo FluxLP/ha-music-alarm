@@ -887,17 +887,39 @@ class AlarmManager:
         return False
 
     async def _fade(self, alarm_id: str, players: list[str], start: float, target: float, seconds: int) -> None:
-        # a step every 2 s; cloud speakers (Echo) at most every 10 s, they rate-limit commands
-        interval = 10 if self._slow_volume(players) else 2
-        steps = max(1, seconds // interval)
+        """Smooth volume ramp: a while loop that raises the volume in 1 % steps.
+
+        The level is computed from the time elapsed since the start, so slow
+        speaker commands never make the ramp lag behind or end late. Steps
+        are at most every 0.5 s (bigger steps only for very short ramps);
+        cloud speakers (Echo) rate-limit commands and get a step every 10 s.
+        """
+        span = target - start
+        if span <= 0:
+            return
+        min_gap = 10.0 if self._slow_volume(players) else 0.5
+        gap = max(min_gap, seconds / max(1, round(span * 100)))
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        last = round(start, 2)
+        next_at = started
         try:
-            for i in range(1, steps + 1):
-                await asyncio.sleep(seconds / steps)
+            while self.ringing.get(alarm_id):
+                # fixed beat: time spent on commands doesn't stretch the ramp
+                next_at += gap
+                await asyncio.sleep(max(0.0, next_at - loop.time()))
                 if not self.ringing.get(alarm_id):
                     return
-                level = round(start + (target - start) * i / steps, 3)
-                for p in players:
-                    await self._call("media_player", "volume_set", {"entity_id": p, "volume_level": level})
+                progress = min(1.0, (loop.time() - started) / seconds)
+                level = round(start + span * progress, 2)
+                if level != last:
+                    last = level
+                    await asyncio.gather(*(
+                        self._call("media_player", "volume_set", {"entity_id": p, "volume_level": level})
+                        for p in players
+                    ))
+                if progress >= 1.0:
+                    return
         except asyncio.CancelledError:
             pass
 

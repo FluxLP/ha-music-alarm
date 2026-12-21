@@ -10,7 +10,7 @@ SOUND_URL = "/api/music_alarm/sound"
 PANEL_URL_PATH = "music-alarm"
 PANEL_STATIC_URL = "/music_alarm_static"
 PANEL_COMPONENT = "music-alarm-panel"
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 AUDIO_EXT = (".ogg", ".mp3", ".flac", ".m4a", ".wav", ".aac", ".opus")
 
 # global options
